@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClosedXML.Excel;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
 using Masque.Core;
 using Masque.Vault.Tests.TestSupport;
 using Microsoft.Data.Sqlite;
@@ -557,6 +559,56 @@ public sealed class MasqueToolServiceTests : IDisposable
         }
 
         sheet.Cell("A2").GetText().ShouldBe(PayrollName);
+    }
+
+    /// <summary>
+    /// The 2026-11-30 bug end to end: a payroll workbook with a Premium column whose stored numbers carry float noise
+    /// (55.379999999999995, under a 2-decimal format). Setting PayDate on every row with saveAs leaves every other
+    /// cell of the copy exactly as stored in the source: value, type and style.
+    /// </summary>
+    [Fact]
+    public void Execute_SaveAs_KeepsEveryOtherCellExactly()
+    {
+        var path = PayrollWorkbook();
+        using (var workbook = new XLWorkbook(path))
+        {
+            var sheet = workbook.Worksheet("Export");
+            sheet.Cell("E1").Value = "Premium";
+            sheet.Range("E2:E4").Value = 55.38;
+            sheet.Range("E2:E4").Style.NumberFormat.Format = "0.00";
+            workbook.Save();
+        }
+
+        // ClosedXML can't store the noise itself (that is the bug), so it goes into the sheet XML directly.
+        using (var document = SpreadsheetDocument.Open(path, isEditable: true))
+        {
+            foreach (var cell in document.WorkbookPart!.WorksheetParts.Single().Worksheet.Descendants<Cell>()
+                .Where(cell => cell.CellReference!.Value!.StartsWith('E') && cell.CellReference.Value != "E1"))
+            {
+                cell.CellValue = new CellValue("55.379999999999995");
+            }
+        }
+
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        Reviewed(service, path);
+
+        var reply = service.Execute(path, "UPDATE Export SET PayDate = '2026-11-30'", saveAs: "export-2026-11-30.xlsx");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        var before = RawCells(path);
+        var after = RawCells(Path.Combine(_data, "export-2026-11-30.xlsx"));
+        foreach (var (reference, xml) in before.Where(cell => !cell.Key.StartsWith('C')))
+        {
+            after[reference].ShouldBe(xml, $"cell {reference}");
+        }
+    }
+
+    /// <summary>Every cell of a one-sheet workbook as its raw XML (stored value, type and style index), by reference.</summary>
+    private static Dictionary<string, string> RawCells(string path)
+    {
+        using var document = SpreadsheetDocument.Open(path, isEditable: false);
+        return document.WorkbookPart!.WorksheetParts.Single().Worksheet.Descendants<Cell>()
+            .ToDictionary(cell => cell.CellReference!.Value!, cell => cell.OuterXml);
     }
 
     /// <summary>A WHERE filter on a masked column works with a token the assistant was shown: only that row changes.</summary>

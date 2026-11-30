@@ -69,8 +69,10 @@ public static class MasqueFileNames
     }
 
     /// <summary>Refuses a file that is gone or changed on disk since it was read.</summary>
+    /// <param name="path">The file.</param>
+    /// <param name="loaded">Its stamp when it was read.</param>
     /// <exception cref="TableFileException">The file changed.</exception>
-    internal static void EnsureUnchanged(string path, FileStamp loaded)
+    public static void EnsureUnchanged(string path, FileStamp loaded)
     {
         if (!File.Exists(path) || FileStamp.Of(path) != loaded)
         {

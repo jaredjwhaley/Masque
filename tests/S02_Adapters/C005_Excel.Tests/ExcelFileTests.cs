@@ -1,4 +1,6 @@
 using ClosedXML.Excel;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
 using Masque.Core.Tables;
 
 namespace Masque.Excel.Tests;
@@ -91,6 +93,147 @@ public sealed class ExcelFileTests : IDisposable
         workbook.AddWorksheet("Totals").Cell("A1").Value = "Run total";
         workbook.SaveAs(path);
         return path;
+    }
+
+    /// <summary>
+    /// An "Export" sheet (synthetic values) whose Premium column holds numbers under a 2-decimal format, two of them
+    /// stored with floating-point noise (55.379999999999995, a different number from 55.38, as Excel writes it), and
+    /// whose Code and Zip columns hold numeric-looking text ("04.40", "0123", "7") that must stay text.
+    /// </summary>
+    private string BuildNoisy()
+    {
+        var path = Path.Combine(_folder, "noisy.xlsx");
+        using (var workbook = new XLWorkbook())
+        {
+            var sheet = workbook.AddWorksheet("Export");
+            string[] headers = ["ExtId", "Premium", "PayDate", "Code", "Zip"];
+            for (var i = 0; i < headers.Length; i++)
+            {
+                sheet.Cell(1, i + 1).Value = headers[i];
+            }
+
+            (int Id, double Premium, string Code, string Zip)[] rows =
+            [
+                (101, 55.38, "04.40", "0123"),
+                (102, 55.38, "04.40", "0456"),
+                (103, 12.5, "7", "60601"),
+            ];
+            for (var r = 0; r < rows.Length; r++)
+            {
+                sheet.Cell(r + 2, 1).Value = rows[r].Id;
+                sheet.Cell(r + 2, 2).Value = rows[r].Premium;
+                sheet.Cell(r + 2, 3).Value = new DateTime(2026, 11, 20);
+                sheet.Cell(r + 2, 4).Value = rows[r].Code;
+                sheet.Cell(r + 2, 5).Value = rows[r].Zip;
+            }
+
+            sheet.Range("B2:B4").Style.NumberFormat.Format = "0.00";
+            sheet.Range("C2:C4").Style.NumberFormat.Format = "mm/dd/yyyy";
+            workbook.SaveAs(path);
+        }
+
+        // ClosedXML can't store the noise itself (that is the bug), so it is written into the sheet XML directly.
+        SetRawNumber(path, "Export", "B2", NoisyPremium);
+        SetRawNumber(path, "Export", "B3", NoisyPremium);
+        return path;
+    }
+
+    /// <summary>A number with float noise, exactly as Excel stores it in the file; it is not the same number as 55.38.</summary>
+    private const string NoisyPremium = "55.379999999999995";
+
+    /// <summary>Overwrites one cell's stored number text in the sheet XML, bypassing any library rounding.</summary>
+    private static void SetRawNumber(string path, string sheetName, string reference, string text)
+    {
+        using var document = SpreadsheetDocument.Open(path, isEditable: true);
+        Cells(document, sheetName).Single(cell => cell.CellReference?.Value == reference).CellValue = new CellValue(text);
+    }
+
+    /// <summary>Every cell of a sheet as its raw XML (stored value, type and style index), by cell reference.</summary>
+    private static Dictionary<string, string> RawCells(string path, string sheetName)
+    {
+        using var document = SpreadsheetDocument.Open(path, isEditable: false);
+        return Cells(document, sheetName).ToDictionary(cell => cell.CellReference!.Value!, cell => cell.OuterXml);
+    }
+
+    private static IEnumerable<Cell> Cells(SpreadsheetDocument document, string sheetName)
+    {
+        var workbook = document.WorkbookPart!;
+        var sheet = workbook.Workbook.Sheets!.Elements<Sheet>().Single(s => s.Name == sheetName);
+        return ((WorksheetPart)workbook.GetPartById(sheet.Id!)).Worksheet.Descendants<Cell>();
+    }
+
+    /// <summary>
+    /// The 2026-11-30 bug: setting PayDate on every row (in place or as a copy) must leave every other cell exactly as
+    /// it was in the file: the same stored value (the float noise included), the same type (numeric-looking text stays
+    /// text) and the same style (so the 2-decimal number format is kept). Masque reads the noisy value back unchanged.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Save_UpdateOfOneColumn_KeepsEveryOtherCellExactly(bool asCopy)
+    {
+        var path = BuildNoisy();
+        var before = RawCells(path, "Export");
+        var file = ExcelFile.Open(path);
+
+        var changes = SetEveryPayDate(3, "2026-11-30");
+        var saved = asCopy ? file.SaveCopy([changes], "noisy-2026-11-30.xlsx") : path;
+        if (!asCopy)
+        {
+            file.Save([changes]);
+        }
+
+        var after = RawCells(saved, "Export");
+        foreach (var (reference, xml) in before.Where(cell => !cell.Key.StartsWith('C')))
+        {
+            after[reference].ShouldBe(xml, $"cell {reference}");
+        }
+
+        ExcelWorkbook.ReadTables(saved)[0].Rows.Select(row => row[1]).ShouldBe([NoisyPremium, NoisyPremium, "12.5"]);
+        using var workbook = new XLWorkbook(saved);
+        var sheet = workbook.Worksheet("Export");
+        sheet.Cell("B2").Style.NumberFormat.Format.ShouldBe("0.00");
+        sheet.Cell("D2").DataType.ShouldBe(XLDataType.Text);
+        sheet.Cell("D2").GetText().ShouldBe("04.40");
+        sheet.Cell("D4").DataType.ShouldBe(XLDataType.Text);
+        sheet.Cell("E2").GetText().ShouldBe("0123");
+        for (var row = 2; row <= 4; row++)
+        {
+            sheet.Cell(row, 3).DataType.ShouldBe(XLDataType.DateTime);
+            sheet.Cell(row, 3).GetDateTime().ShouldBe(new DateTime(2026, 11, 30));
+            sheet.Cell(row, 3).Style.NumberFormat.Format.ShouldBe("mm/dd/yyyy");
+        }
+    }
+
+    /// <summary>A number with float noise written by an update is stored exactly, not rounded to 15 digits.</summary>
+    [Fact]
+    public void Save_UpdateWithANoisyNumber_StoresItExactly()
+    {
+        var path = BuildNoisy();
+        var file = ExcelFile.Open(path);
+
+        file.Save([Changes(updates: [new CellChange(2, 1, 0.1 + 0.2)])]);
+
+        ExcelWorkbook.ReadTables(path)[0].Rows[2][1].ShouldBe("0.30000000000000004");
+    }
+
+    /// <summary>
+    /// Adding or deleting rows still goes through the Excel library, which would round numbers stored with more than
+    /// 15 significant digits; such a workbook is refused before anything is written, naming the cell but no value.
+    /// </summary>
+    [Fact]
+    public void Save_InsertIntoWorkbookWithNumbersTheLibraryWouldRound_IsRefusedAndWritesNothing()
+    {
+        var path = BuildNoisy();
+        var before = File.ReadAllBytes(path);
+        var file = ExcelFile.Open(path);
+
+        var error = Should.Throw<TableFileException>(() => file.Save([Changes(inserted: [[104L, 1.5d, "2026-11-30", "x", "y"]])]));
+
+        error.Message.ShouldContain("B2");
+        error.Message.ShouldNotContain("55.3");
+        File.ReadAllBytes(path).ShouldBe(before);
+        Directory.GetFiles(_folder).ShouldBe([path]);
     }
 
     /// <summary>One update per data row setting PayDate (column 2) to the same ISO date, as SQL text arrives.</summary>
