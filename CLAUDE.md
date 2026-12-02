@@ -20,7 +20,7 @@ Jared steers. Claude built the first skeleton (through v0.1.0) alone; from here 
 - TDD: write the failing test first; `dotnet test Masque.slnx` must pass before a commit.
 - XML docs on all public and protected members (the build fails without them); a short summary on private helpers.
 - One `ITokenRule` per category (Strategy pattern); add a category by adding a rule, not by editing the tokenizer.
-- Layout: `<Area>/SNN_Section/CNNN_Name/CNNN_Name.csproj`, with `Masque.slnx` folders mirroring disk. Set `AssemblyName`/`RootNamespace` to the clean `Masque.<Part>` name.
+- Layout: `src/<Group>/Masque.<Part>/Masque.<Part>.csproj` (tests: `tests/<Group>/Masque.<Part>.Tests/`), groups `Core`, `Adapters`, `Tools`; `Masque.slnx` folders mirror disk. No numbered prefixes: those are only for course structures.
 - Tests: xUnit v3 + Shouldly (MIT; FluentAssertions 8 needs a paid license for commercial use, which would burden adopters).
 
 ## Git

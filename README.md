@@ -1,12 +1,27 @@
 # Masque
 
-Masque is a local layer between an AI assistant and sensitive data. It replaces PII (personally identifiable information) and PHI (protected health information) with consistent fake values before the assistant sees them. The same real value always becomes the same fake one, so joins, counts and "is this the same person?" still work. Real values never leave your machine.
+Masque is a local layer between people or AI assistants and sensitive data. It replaces PII (personally identifiable information) and PHI (protected health information) with consistent fake values, called tokens, before anyone sees them. The same real value always becomes the same token, so joins, counts and "is this the same person?" still work. Real values never leave your machine.
 
-> **Status:** early (0.1.0). The `masque` command masks CSV files end to end on Windows. Excel, SQL and assistant integration come next (see [Roadmap](#roadmap)).
+> **Status:** early (0.1.0), Windows first. Three ways in:
+> - the `masque` command masks CSV files;
+> - the `Masque.Data` and `Masque.EntityFrameworkCore` libraries mask query results inside a .NET app (ADO.NET, Dapper, EF Core);
+> - the `masque-mcp` server lets an AI assistant query CSV, Excel, SQLite and SQL Server tables and see only masked results.
 
 > **Not a compliance certification.** Masque lowers the risk of exposing data; it does not by itself make data "de-identified" under HIPAA or any other law. Detection of free text is best-effort. Before you use it on real data, confirm with your compliance team that your organization allows tokenized data to reach your AI vendor.
 
-## Usage
+## The rule
+
+Masque sees everything; the caller (a person or an AI) never sees a sensitive value it isn't allowed to see. Masque prevents exposure, not change: whoever drives the assistant may read the raw data themselves, so writes are fine when the policy allows them.
+
+- **Reads:** sensitive columns come back as tokens, unless the caller's policy shows that type raw.
+- **Inserts and updates** may set a sensitive column to a single value the caller supplies (a quoted value, a number, `NULL` or a named parameter), if the policy allows writes.
+- **Tokens written back** stand for their real value: a token written as the whole value of a sensitive column of its type is stored as the real value it stands for. A token written anywhere else (another column, inside an expression, an `INSERT` without a column list) is refused, since it would be stored as a fake.
+- **Deletes:** allowed, if the policy allows writes.
+- **Copying** a sensitive column into another column (`INSERT ... SELECT`, `SET Notes = SSN`) is refused, since it would launder the value into a readable column.
+
+Which columns are sensitive is decided once per table shape, in a config a person reviews (see [Table configs](#table-configs)), never by the code that runs the query.
+
+## Mask a CSV file
 
 ```bash
 masque people.csv
@@ -23,7 +38,7 @@ Columns in people.csv (shape ab38dfa71c868656, proposed):
   Notes         FreeText     no header or value pattern matched; masked as free text
 ```
 
-Edit any category in the config file it names, then confirm:
+Edit any category in the config file it names, then mark it reviewed:
 
 ```bash
 masque people.csv --accept
@@ -34,7 +49,7 @@ It writes `people.masque.csv`. Files with the same columns run without stopping 
 | Option | Default |
 | --- | --- |
 | `--out <path>` | `<file>.masque.csv` |
-| `--accept` | Confirm a proposed config |
+| `--accept` | Mark the proposed config as reviewed |
 | `--vault <path>` | `%LOCALAPPDATA%\Masque\vault.db` |
 | `--configs <dir>` | `%LOCALAPPDATA%\Masque\configs` |
 
@@ -43,17 +58,117 @@ Exit codes: 0 done, 1 error, 2 review needed, 64 bad arguments.
 ### Install from source
 
 ```bash
-dotnet pack src/S03_Tools/C004_Cli -o nupkg
+dotnet pack src/Tools/Masque.Cli -o nupkg
 dotnet tool install --global Masque --add-source nupkg
 ```
 
-## How it works
+## Use it in a .NET app
 
-1. **Adapters** read CSV, Excel, PDF, pasted text or SQL results into a table or a block of text.
-2. **Detectors** give each column a category (Name, SSN, Email, ...) from its header, its values and, for free text, named-entity recognition (NER). Anything unknown is masked ("fail closed").
-3. **Saved configs** remember the categories for each header layout, so a file shape is reviewed once.
-4. **The tokenizer** swaps each value for a token, using the **vault** (a local, encrypted map of real value to token) so the same value always gets the same token.
-5. **The assistant** reaches data only through Masque's MCP tools; hooks block raw file and database reads. A local `reveal` command turns tokens in the assistant's answers back into real values, for you only.
+### ADO.NET and Dapper
+
+`Masque.Data` wraps any ADO.NET connection (decorators around `DbConnection`, `DbCommand` and `DbDataReader`). Code written against `DbConnection`, including Dapper, works unchanged and gets masked results.
+
+```csharp
+using var gate = MasqueGate.Create(new MasqueOptions { Dialects = { new SqliteDialect() } });
+using var connection = new SqliteConnection("Data Source=clinic.db").WithMasque(gate);
+
+var people = connection.Query<Person>("SELECT Id, FullName, Ssn FROM People"); // FullName and Ssn are tokens
+```
+
+With dependency injection, register one gate for the application and wrap each connection with it:
+
+```csharp
+services.AddMasque(o => o.Dialects.Add(new SqlServerDialect()));
+// later: var connection = rawConnection.WithMasque(gate);
+```
+
+A **dialect** tells Masque about one kind of database: how to list its tables, how to trace a result column back to its table column, and how to guard the connection. `SqliteDialect` (in `Masque.Sqlite`) and `SqlServerDialect` (in `Masque.SqlServer`) ship today.
+
+### EF Core
+
+`Masque.EntityFrameworkCore` registers Masque as EF Core interceptors (hooks EF Core calls before it runs a command, opens a connection or saves):
+
+```csharp
+options.UseSqlite(connectionString).UseMasque(gate);
+```
+
+- LINQ and raw SQL results come back with sensitive properties holding tokens.
+- A token you were shown works in a filter: `db.People.Where(p => p.Ssn == token)` finds the real row.
+- Queries that would reveal masked values are refused with `QueryRejectedException`, such as sorting by a masked column.
+- `SaveChanges` follows the same write rule as SQL, if the policy allows writes: any property may be saved with a value you supply. A loaded entity holds tokens in masked properties, so each token being saved into a masked column of its type is stored as its real value (`context.Update(entity)` leaves the masked columns as they were), and the entity gets the token back once the save ends. A token saved anywhere else is refused.
+- `ExecuteUpdate` and `ExecuteDelete` get the same checks as any SQL.
+- Migrations and `EnsureCreated` don't run through a Masque context (schema changes are refused); run them on a plain context.
+
+### Narrowing what one query sees
+
+A caller's policy sets the most they may see raw. Code can only narrow it, never widen it:
+
+- per connection or context: `WithMasque(gate, allowRaw: [SensitiveDataType.Email])`, `UseMasque(gate, allowRaw: [...])`;
+- per command: `MaskingDbCommand.AllowedRawTypes`;
+- per query, in the SQL itself: a `-- masque: allow Email` comment, which is what EF Core's `TagWith("masque: allow Email")` writes.
+
+## Access policies
+
+A policy file says, for each caller, which sensitive types they see raw and whether they may write. The caller is the signed-in Windows user and their groups (the MCP server uses the caller name `assistant`).
+
+```json
+{ "default": { "rawTypes": [], "canWrite": false },
+  "rules": [ { "name": "hr", "users": [], "groups": ["CONTOSO\\HR"], "rawTypes": ["Name"], "canWrite": true } ] }
+```
+
+Masque reads the machine-wide file an administrator controls (`%ProgramData%\Masque\policy.json`) if it exists, else the user's own (`policy.json` in the Masque folder), else applies a locked policy: nothing raw, no writes. A file that can't be read stops Masque rather than being guessed at.
+
+## Table configs
+
+Each table shape (its set of column headers) gets a config file in the configs folder, listing every column's category and why. Masque proposes one the first time it sees a shape, from the headers and a sample of values; nothing is returned from that table until a person reviews it and sets `"reviewedByPerson": true` (or runs `masque --accept` for a CSV file). Anything the detectors can't place is masked as free text ("fail closed").
+
+## Query tables through an assistant
+
+`masque-mcp` is an MCP (Model Context Protocol) server: a local program an AI assistant calls as a tool. It runs every call through the same gate as the libraries, as the caller `assistant`.
+
+| Tool | What it does |
+| --- | --- |
+| `masque_describe(source)` | Lists tables, columns and each column's category. No values. Proposes a config for any new table shape. |
+| `masque_query(source, sql, maxRows, allowTypes)` | Runs one `SELECT` (or `WITH ... SELECT`) and returns the rows masked. `allowTypes` can narrow, never widen, what the policy shows raw. At most 1,000 rows. |
+| `masque_execute(source, sql, saveAs?)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup, or with `saveAs` to a new file beside a single source file, which is then left unchanged. Returns a row count and the files saved, never data. |
+
+Keep `masque_execute` behind your assistant's approval prompt (in Claude Code, a permission rule that asks before each call), so a person sees every write.
+
+A **source** is a CSV/TSV file, an Excel workbook (each sheet is a table), a SQLite database, a folder of CSV and Excel files (each file is a table, so they can be joined), or a name from `sources.json` (for SQL Server, so connection strings never pass through the assistant):
+
+```json
+{ "sources": {
+    "hr":     { "type": "sqlServer", "connectionString": "Server=.;Database=Hr;Integrated Security=true;TrustServerCertificate=true" },
+    "clinic": { "type": "sqlite",    "path": "C:\\data\\clinic.db" },
+    "drops":  { "type": "file",      "path": "C:\\data\\drops" } } }
+```
+
+CSV and Excel tables are loaded into a private in-memory SQLite database for each call, so one SQL dialect covers every file type. `masque_query` gets a read-only copy. `masque_execute` runs the write on a writable copy, works out which cells and rows changed, and saves just those changes back to each file it touched, keeping the previous version beside it as `<name>.<date-time>.masque-backup.<ext>` (the data file's own extension, so tools that protect data files by extension protect backups too; folder scans skip them). With `saveAs`, the changes go to a new file in the same folder as the source instead: it must not exist yet and keeps the source's extension, the source is not touched, and no backup is made. The same-folder rule keeps the copy as protected as the source. An ISO date (`2026-11-27`) written into an Excel date column is stored as a date in that column's format. Saving is refused, leaving the file as it was, when the file changed on disk since it was read, is open in another program, or can't be saved safely (see the limits below).
+
+**Register it with Claude Code** (build first: `dotnet build src/Tools/Masque.Mcp -c Release`):
+
+```bash
+claude mcp add masque --scope user -e MASQUE_HOME=C:\Users\you\.masque -- dotnet <repo>/src/Tools/Masque.Mcp/bin/Release/net10.0/Masque.Mcp.dll
+```
+
+Set `MASQUE_HOME` to the same folder for the `masque` CLI too (a user environment variable), so both share one vault, one set of configs and one policy. Packaged apps such as Claude Desktop on Windows redirect `%LOCALAPPDATA%` to a private folder, so without it they would get a separate vault and different tokens.
+
+## How a query is checked and masked
+
+1. **Check.** The SQL is parsed before it runs. Masque accepts one `SELECT`, `INSERT`, `UPDATE` or `DELETE` (optionally after `WITH`), and refuses schema changes, procedures, `ATTACH`, `SELECT INTO`, set operators (`UNION` and the like) and `OUTPUT`/`RETURNING`. On a masked column it refuses anything that would reveal the value: sorting, `LIKE`, ranges, functions other than `COUNT`, arithmetic, comparison with an unmasked column, setting it to anything but a single supplied value, and copying into another table or column.
+2. **Token filters.** A token compared with a masked column (`WHERE Ssn = '912-34-5678'`, as text or as a parameter) is swapped for the real value before the query runs, in every spelling Masque has seen it stored (`123-45-6789`, `123 45 6789`), so lookups and joins across sources line up.
+3. **Run.** The database's own guard backs up the check: on SQLite, an authorizer refuses schema changes, `ATTACH` and any write Masque didn't allow. On SQL Server, use a login with least privilege (`DENY UPDATE` on sensitive columns).
+4. **Mask.** The database reports, for each result column, the table column it came from (its *lineage*). That column's reviewed category decides the masking, so renaming a column in the query (`SELECT SSN AS x`) changes nothing. A computed column (an aggregate or expression) has no lineage: numbers are shown and text is masked. A readable column whose values look sensitive (an SSN in a "Status" column) is masked anyway.
+5. **Errors.** Database errors that could quote a value are replaced with a safe message.
+
+**Known limits.**
+- A computed expression deliberately disguised as an amount (`SSN_number + 0 AS total`) can pass through; Masque guards against accidents, not a hostile query writer.
+- A token filter matches only spellings Masque has already shown. Positional `?` parameters aren't swapped.
+- Tokens are recognized only as a whole written value; a token inside longer text (`'Call <token> today'`) is stored as written. When a token was seen in several spellings, the first in ordinal order is written. A real value that happens to equal a token of the same type is treated as that token.
+- SQL Server write checks rely on the token-level SQL check and database permissions; a full T-SQL parser (ScriptDom) is planned.
+- Excel number formats are ignored (a ZIP stored as a number loses its leading zero), and a title row above the header isn't detected. Files are reloaded on every call.
+- Saving to CSV keeps the delimiter, byte order mark, line endings and the text of every unchanged cell, but rewrites quoting where a field needs it, drops blank lines, and writes UTF-8.
+- Changes are saved only to `.xlsx` workbooks without charts or pivot tables (the Excel library might drop those); `.xls`, `.xlsb` and `.xlsm` are refused. A cell holding a formula is never overwritten. New rows go right below the table and deleted rows are removed from the table's columns only; dates written as `yyyy-MM-dd` into a date column are stored as dates, other text as text. An `UPDATE` rewrites only the changed cells in the file, so every other cell keeps its exact stored value, type and format. Adding or deleting rows goes through the Excel library, which rounds numbers to 15 significant digits, so it is refused for a workbook holding a number with more digits than that (float noise such as `55.379999999999995`). Every Excel save is read back and checked against the intended tables before it is written.
 
 ## Token formats
 
@@ -76,14 +191,16 @@ The vault is a local SQLite file (`Masque.Vault`). No real value in it is readab
 | --- | --- | --- |
 | `value_index` | HMAC-SHA256 of the value, under the vault's own key | Finds a value without storing it; can't be reversed or guessed without the key |
 | `value_cipher` | The value encrypted with AES-GCM, bound to its row | Lets `reveal` recover the real value |
-| `token` | The fake value | What the assistant sees |
+| `token` | The fake value | What the caller sees |
 
-Each vault makes its own random 256-bit key and stores it wrapped by the OS secret store, so only the user who made the vault can open it. Windows uses DPAPI; macOS Keychain and Linux libsecret are planned. Tokens themselves are random, never derived from the real value.
+Values are stored normalized (an SSN as its digits). Each spelling seen in the data is kept in a `spellings` table, indexed and encrypted the same way and bound to its token, so token filters can match how the data is actually stored.
+
+Each vault makes its own random 256-bit key and stores it wrapped by the OS secret store, so only the user who made the vault can open it. Windows uses DPAPI; macOS Keychain and Linux libsecret are planned. Tokens themselves are random, never derived from the real value. A size-limited in-memory cache sits in front of the vault.
 
 ```csharp
 using var vault = SqliteTokenVault.Open(path, KeyProtectors.ForCurrentPlatform());
 var tokenizer = Tokenizer.CreateDefault(vault, CryptoRandomSource.Shared);
-tokenizer.Tokenize(PiiCategory.Ssn, "123-45-6789"); // same token every run
+tokenizer.Tokenize(SensitiveDataType.Ssn, "123-45-6789"); // same token every run
 ```
 
 ## Build and test
@@ -98,32 +215,35 @@ dotnet test Masque.slnx
 ## Layout
 
 ```
-src/S01_Core/C001_Core/              Masque.Core: categories, rules, tokenizer, vault contract, in-memory vault
-src/S01_Core/C002_Vault/             Masque.Vault: encrypted SQLite vault, OS key protection
-src/S02_Adapters/C003_Csv/           Masque.Csv: CSV sampling and masked copies (CsvHelper)
-src/S03_Tools/C004_Cli/              Masque.Cli: the `masque` command (packs as a dotnet tool)
-tests/S01_Core/C001_Core.Tests/      xUnit v3 + Shouldly tests for Masque.Core (incl. the shared vault contract)
-tests/S01_Core/C002_Vault.Tests/     Tests for Masque.Vault
-tests/S02_Adapters/C003_Csv.Tests/   Tests for Masque.Csv
-tests/S03_Tools/C004_Cli.Tests/      End-to-end tests for the command
+src/Core/Masque.Core/                        Masque.Core: types, detectors, configs, policy, SQL check, tokenizer, vault contract
+src/Core/Masque.Vault/                       Masque.Vault: encrypted SQLite vault, OS key protection
+src/Core/Masque.Data/                        Masque.Data: the gate and ADO.NET decorators, dialect contract, DI registration
+src/Adapters/Masque.Csv/                     Masque.Csv: CSV sampling and masked copies (CsvHelper)
+src/Adapters/Masque.Excel/                   Masque.Excel: workbook sheets as tables (ExcelDataReader)
+src/Adapters/Masque.Sqlite/                  Masque.Sqlite: SQLite dialect; hosts CSV/Excel tables in memory
+src/Adapters/Masque.SqlServer/               Masque.SqlServer: SQL Server dialect
+src/Adapters/Masque.EntityFrameworkCore/     Masque.EntityFrameworkCore: UseMasque interceptors for EF Core
+src/Tools/Masque.Cli/                        Masque.Cli: the `masque` command (packs as a dotnet tool)
+src/Tools/Masque.Mcp/                        Masque.Mcp: the `masque-mcp` MCP server (packs as a dotnet tool)
+tests/<same sections>/<project>.Tests/         xUnit v3 + Shouldly tests, one project per source project
 ```
 
-Folders follow `<Area>/SNN_Section/CNNN_Name/`; assemblies keep clean names (`Masque.Core`).
+SQL Server tests need LocalDB or a `MASQUE_TEST_SQLSERVER` connection string, and are skipped otherwise. Projects live in `src/<Group>/Masque.<Part>/` (tests in `tests/<Group>/Masque.<Part>.Tests/`).
 
 ## Roadmap
 
-1. **Core** (in progress): tokenizer, rules, in-memory vault and encrypted SQLite vault with Windows key protection are done. Next: macOS Keychain and Linux libsecret key protectors, date shifting per person.
+1. **Core** (in progress): tokenizer, rules, in-memory and encrypted SQLite vaults with Windows key protection, access policies. Next: macOS Keychain and Linux libsecret key protectors, date shifting per person, a vault a team can share.
 2. **CSV and CLI** (done): `masque file.csv` writes `file.masque.csv`; header and value detectors; saved configs with a review step. Dates are fully redacted until date shifting lands.
-3. **Excel and SQL:** sheet adapter with header-row detection; SQL result adapter.
-4. **MCP server and hooks:** `read_anonymized`, `query_anonymized`; hooks that block raw reads.
+3. **Data access** (first cut done): the ADO.NET gate, SQLite and SQL Server dialects, EF Core interceptors, token filters. Writes (SQL and EF Core SaveChanges) follow the exposure-only rule, with tokens swapped back to real values, and CSV and Excel writes are saved back to the files with a backup. Next: ScriptDom for SQL Server writes, Excel title rows and number formats, caching loaded files.
+4. **MCP server and hooks:** `masque_describe`, `masque_query` and `masque_execute` done. Next: hooks that block raw reads of data files, and a review step the assistant can't perform itself.
 5. **Free text:** NER, a clipboard command, and a prompt-submit hook.
 6. **PDF** extraction.
-7. **Reveal** command.
+7. **Reveal** command: turns tokens in an assistant's answer back into real values, for you only.
 8. **Gateway mode:** a local proxy for assistants that support a custom API base URL.
 
 ## Prior art
 
-[PII Shield](https://github.com/UseJunior/PII-Shield), [PrivAiTe](https://pypi.org/project/privaite/), [LLM Guard](https://protectai.github.io/llm-guard/input_scanners/anonymize) and [Microsoft Presidio](https://microsoft.github.io/presidio/) each cover part of this. Masque's focus is what they leave out: column-aware tables (CSV, Excel, SQL), tokens that stay the same across files and sessions, realistic format-preserving fakes, HIPAA Safe Harbor rules, and enforcement through hooks.
+[PII Shield](https://github.com/UseJunior/PII-Shield), [PrivAiTe](https://pypi.org/project/privaite/), [LLM Guard](https://protectai.github.io/llm-guard/input_scanners/anonymize) and [Microsoft Presidio](https://microsoft.github.io/presidio/) each cover part of this. Masque's focus is what they leave out: column-aware tables (CSV, Excel, SQL), masking inside ordinary .NET data access, tokens that stay the same across files and sessions, realistic format-preserving fakes, HIPAA Safe Harbor rules, and enforcement through policies and hooks.
 
 ## License
 

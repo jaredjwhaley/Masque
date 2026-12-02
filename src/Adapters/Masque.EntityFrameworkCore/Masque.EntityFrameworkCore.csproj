@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>EF Core interceptors for Masque: register with UseMasque and LINQ queries come back with sensitive columns tokenized, while SaveChanges refuses to overwrite values the caller was only shown as tokens.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Masque.Core\Masque.Core.csproj" />
+    <ProjectReference Include="..\..\Core\Masque.Data\Masque.Data.csproj" />
+  </ItemGroup>
+
+</Project>
