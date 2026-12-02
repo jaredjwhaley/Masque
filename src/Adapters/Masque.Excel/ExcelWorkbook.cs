@@ -45,30 +45,57 @@ public static class ExcelWorkbook
         try
         {
             using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = ExcelReaderFactory.CreateReader(stream);
-
-            var sheets = new List<SheetTable>();
-            do
-            {
-                var sheet = ReadSheet(reader);
-                if (sheet is not null)
-                {
-                    sheets.Add(sheet);
-                }
-            }
-            while (reader.NextResult());
-
-            return sheets;
+            return ReadAll(stream);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or FileNotFoundException or DirectoryNotFoundException
             or UnauthorizedAccessException))
         {
-            // The library's messages can quote cell text, so only the exception type is kept.
-            throw new ExcelWorkbookException(
-                $"Could not read {Path.GetFileName(path)} as an Excel workbook ({ex.GetType().Name}). " +
-                "Check that it is a valid, unencrypted .xlsx, .xlsm, .xlsb or .xls file.");
+            throw Unreadable(Path.GetFileName(path), ex);
         }
     }
+
+    /// <summary>Reads every non-empty worksheet of a workbook held in memory (a save about to be written, say).</summary>
+    /// <param name="stream">The workbook's content.</param>
+    /// <param name="name">The file name to use in messages.</param>
+    /// <returns>One entry per sheet that has a header row, in workbook order.</returns>
+    /// <exception cref="ExcelWorkbookException">The content isn't a readable workbook.</exception>
+    internal static IReadOnlyList<SheetTable> ReadSheets(Stream stream, string name)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+
+        try
+        {
+            return ReadAll(stream);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            throw Unreadable(name, ex);
+        }
+    }
+
+    /// <summary>Reads every sheet of an open workbook stream.</summary>
+    private static List<SheetTable> ReadAll(Stream stream)
+    {
+        using var reader = ExcelReaderFactory.CreateReader(stream);
+
+        var sheets = new List<SheetTable>();
+        do
+        {
+            var sheet = ReadSheet(reader);
+            if (sheet is not null)
+            {
+                sheets.Add(sheet);
+            }
+        }
+        while (reader.NextResult());
+
+        return sheets;
+    }
+
+    /// <summary>The error for a workbook that can't be read. The library's messages can quote cell text, so only the exception type is kept.</summary>
+    private static ExcelWorkbookException Unreadable(string name, Exception ex) =>
+        new($"Could not read {name} as an Excel workbook ({ex.GetType().Name}). " +
+            "Check that it is a valid, unencrypted .xlsx, .xlsm, .xlsb or .xls file.");
 
     /// <summary>Reads the current sheet, or returns null when it has no non-blank row.</summary>
     private static SheetTable? ReadSheet(IExcelDataReader reader)

@@ -130,7 +130,7 @@ Each table shape (its set of column headers) gets a config file in the configs f
 | --- | --- |
 | `masque_describe(source)` | Lists tables, columns and each column's category. No values. Proposes a config for any new table shape. |
 | `masque_query(source, sql, maxRows, allowTypes)` | Runs one `SELECT` (or `WITH ... SELECT`) and returns the rows masked. `allowTypes` can narrow, never widen, what the policy shows raw. At most 1,000 rows. |
-| `masque_execute(source, sql)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup. Returns a row count and the files saved, never data. |
+| `masque_execute(source, sql, saveAs?)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup, or with `saveAs` to a new file beside a single source file, which is then left unchanged. Returns a row count and the files saved, never data. |
 
 Keep `masque_execute` behind your assistant's approval prompt (in Claude Code, a permission rule that asks before each call), so a person sees every write.
 
@@ -143,7 +143,7 @@ A **source** is a CSV/TSV file, an Excel workbook (each sheet is a table), a SQL
     "drops":  { "type": "file",      "path": "C:\\data\\drops" } } }
 ```
 
-CSV and Excel tables are loaded into a private in-memory SQLite database for each call, so one SQL dialect covers every file type. `masque_query` gets a read-only copy. `masque_execute` runs the write on a writable copy, works out which cells and rows changed, and saves just those changes back to each file it touched, keeping the previous version beside it as `<file>.<date-time>.masque-backup`. Saving is refused, leaving the file as it was, when the file changed on disk since it was read, is open in another program, or can't be saved safely (see the limits below).
+CSV and Excel tables are loaded into a private in-memory SQLite database for each call, so one SQL dialect covers every file type. `masque_query` gets a read-only copy. `masque_execute` runs the write on a writable copy, works out which cells and rows changed, and saves just those changes back to each file it touched, keeping the previous version beside it as `<name>.<date-time>.masque-backup.<ext>` (the data file's own extension, so tools that protect data files by extension protect backups too; folder scans skip them). With `saveAs`, the changes go to a new file in the same folder as the source instead: it must not exist yet and keeps the source's extension, the source is not touched, and no backup is made. The same-folder rule keeps the copy as protected as the source. An ISO date (`2026-11-27`) written into an Excel date column is stored as a date in that column's format. Saving is refused, leaving the file as it was, when the file changed on disk since it was read, is open in another program, or can't be saved safely (see the limits below).
 
 **Register it with Claude Code** (build first: `dotnet build src/Tools/Masque.Mcp -c Release`):
 
@@ -168,7 +168,7 @@ Set `MASQUE_HOME` to the same folder for the `masque` CLI too (a user environmen
 - SQL Server write checks rely on the token-level SQL check and database permissions; a full T-SQL parser (ScriptDom) is planned.
 - Excel number formats are ignored (a ZIP stored as a number loses its leading zero), and a title row above the header isn't detected. Files are reloaded on every call.
 - Saving to CSV keeps the delimiter, byte order mark, line endings and the text of every unchanged cell, but rewrites quoting where a field needs it, drops blank lines, and writes UTF-8.
-- Changes are saved only to `.xlsx` workbooks without charts or pivot tables (the Excel library might drop those); `.xls`, `.xlsb` and `.xlsm` are refused. A cell holding a formula is never overwritten. New rows go right below the table and deleted rows are removed from the table's columns only; dates written as `yyyy-MM-dd` into a date column are stored as dates, other text as text.
+- Changes are saved only to `.xlsx` workbooks without charts or pivot tables (the Excel library might drop those); `.xls`, `.xlsb` and `.xlsm` are refused. A cell holding a formula is never overwritten. New rows go right below the table and deleted rows are removed from the table's columns only; dates written as `yyyy-MM-dd` into a date column are stored as dates, other text as text. An `UPDATE` rewrites only the changed cells in the file, so every other cell keeps its exact stored value, type and format. Adding or deleting rows goes through the Excel library, which rounds numbers to 15 significant digits, so it is refused for a workbook holding a number with more digits than that (float noise such as `55.379999999999995`). Every Excel save is read back and checked against the intended tables before it is written.
 
 ## Token formats
 

@@ -7,7 +7,8 @@ namespace Masque.Excel;
 
 /// <summary>
 /// An Excel workbook read as tables (one per non-empty sheet), which can save changes back to the workbook. Only the
-/// changed cells are set, so formatting, formulas and other sheets are kept. Saving is limited to .xlsx workbooks
+/// changed cells are set, so every other cell keeps its exact stored value, type and format, and formulas and other
+/// sheets are kept. Every save is read back and checked before it is written. Saving is limited to .xlsx workbooks
 /// without charts or pivot tables, which the Excel library can't be trusted to keep; anything it can't save safely is
 /// refused before the file is touched.
 /// </summary>
@@ -47,6 +48,32 @@ public sealed class ExcelFile : ITableFile
     /// <inheritdoc />
     public string Save(IReadOnlyList<TableChanges> changes)
     {
+        var content = Build(changes);
+        return FileReplacer.Replace(Path, _stamp, stream => stream.Write(content));
+    }
+
+    /// <inheritdoc />
+    public string SaveCopy(IReadOnlyList<TableChanges> changes, string copyPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(copyPath);
+
+        var content = Build(changes);
+        return FileCopyWriter.Write(Path, _stamp, copyPath, stream => stream.Write(content));
+    }
+
+    /// <summary>
+    /// Builds the new workbook in memory from the workbook as it is on disk, after every check has passed, then reads it
+    /// back to confirm it holds exactly what was intended. Nothing is written to disk here, so a refusal never leaves a
+    /// half-changed file behind.
+    /// </summary>
+    /// <remarks>
+    /// Updates alone are written straight into the sheet XML (<see cref="XlsxCellWriter"/>), so every other cell keeps
+    /// its exact stored value. Added or deleted rows need cells and references shifted, which ClosedXML does well; but
+    /// it rewrites every cell and rounds numbers to 15 significant digits, so that path is refused for workbooks holding
+    /// numbers it would change (<see cref="NumberPrecisionCheck"/>).
+    /// </remarks>
+    private byte[] Build(IReadOnlyList<TableChanges> changes)
+    {
         ArgumentNullException.ThrowIfNull(changes);
         if (changes.Count != _sheets.Count)
         {
@@ -61,28 +88,104 @@ public sealed class ExcelFile : ITableFile
                 $"Masque saves changes only to .xlsx workbooks, and {name} is {extension}. Save a copy as .xlsx in Excel and use that, or make this change in Excel.");
         }
 
+        // The changes were worked out from the file as it was read, so they apply only to that file. (The writers check
+        // again just before writing.)
+        MasqueFileNames.EnsureUnchanged(Path, _stamp);
         var content = File.ReadAllBytes(Path);
         RefuseWhatTheLibraryMightDrop(name, content);
 
-        using var workbook = OpenWorkbook(name, content);
-        var sheets = _sheets.Select(sheet => workbook.Worksheet(sheet.Layout.SheetName)).ToList();
-
-        // Every check runs before any cell is set, so a refusal never leaves a half-changed workbook behind.
-        for (var i = 0; i < changes.Count; i++)
+        byte[] saved;
+        var plans = new List<TablePlan>(changes.Count);
+        using (var workbook = OpenWorkbook(name, content))
         {
-            RefuseFormulaUpdates(name, sheets[i], _sheets[i].Layout, changes[i]);
+            // ClosedXML reads the workbook to check for formulas and see which columns hold dates; it writes only when
+            // rows are added or deleted.
+            var sheets = _sheets.Select(sheet => workbook.Worksheet(sheet.Layout.SheetName)).ToList();
+            for (var i = 0; i < changes.Count; i++)
+            {
+                RefuseFormulaUpdates(name, sheets[i], _sheets[i].Layout, changes[i]);
+            }
+
+            for (var i = 0; i < changes.Count; i++)
+            {
+                plans.Add(Plan(name, sheets[i], _sheets[i].Layout, changes[i]));
+            }
+
+            if (changes.Any(change => change.DeletedRows.Count > 0 || change.InsertedRows.Count > 0))
+            {
+                NumberPrecisionCheck.RefuseNumbersTheLibraryWouldRound(name, content);
+                for (var i = 0; i < changes.Count; i++)
+                {
+                    ApplyWithLibrary(sheets[i], _sheets[i], changes[i], plans[i]);
+                }
+
+                using var stream = new MemoryStream();
+                workbook.SaveAs(stream);
+                saved = stream.ToArray();
+            }
+            else
+            {
+                saved = XlsxCellWriter.Write(name, content, [.. plans.SelectMany(plan => plan.Updates)]);
+            }
         }
 
-        for (var i = 0; i < changes.Count; i++)
-        {
-            Apply(sheets[i], _sheets[i], changes[i]);
-        }
-
-        return FileReplacer.Replace(Path, _stamp, stream => workbook.SaveAs(stream));
+        ReadBackCheck.Verify(name, saved, [.. _sheets.Select((sheet, i) => Expected(sheet.Table, changes[i], plans[i]))]);
+        return saved;
     }
 
-    /// <summary>Sets updated cells, adds inserted rows below the table, then removes deleted rows from the bottom up.</summary>
-    private static void Apply(IXLWorksheet sheet, SheetTable table, TableChanges change)
+    /// <summary>
+    /// Works out exactly what a change writes: where each updated cell sits on the sheet, and every value as it will be
+    /// stored (an ISO date into a date column becomes a date). Nothing is changed here.
+    /// </summary>
+    private static TablePlan Plan(string name, IXLWorksheet sheet, SheetLayout layout, TableChanges change)
+    {
+        var updates = change.Updates.Select(update =>
+        {
+            var row = layout.DataRows[update.Row];
+            var column = layout.FirstColumn + update.Column;
+            var cell = sheet.Cell(row, column);
+            var kind = KindSource(sheet, layout, cell);
+            var value = Resolve(name, layout.SheetName, update.Value, kind.DataType);
+
+            // A date written into a blank cell takes the style of the column's dates, so it shows as a date too.
+            (int Row, int Column)? styleFrom = value is DateTime && !kind.Address.Equals(cell.Address)
+                ? (kind.Address.RowNumber, kind.Address.ColumnNumber)
+                : null;
+            return new CellWrite(layout.SheetName, row, column, value, styleFrom);
+        }).ToList();
+
+        // An inserted row's cells take their kind from the table's last row, the row they go below.
+        var last = layout.DataRows.Count > 0 ? layout.DataRows[^1] : layout.HeaderRow;
+        var inserted = change.InsertedRows
+            .Select(values => (IReadOnlyList<object?>)[.. values.Select((value, column) =>
+                Resolve(name, layout.SheetName, value, sheet.Cell(last, layout.FirstColumn + column).DataType))])
+            .ToList();
+
+        return new TablePlan(updates, inserted);
+    }
+
+    /// <summary>
+    /// A changed value as it will be stored: numbers, text and null as they are, except that an ISO date written where
+    /// the column holds dates becomes a date (dates are read as ISO text).
+    /// </summary>
+    /// <exception cref="TableFileException">The value is a number Excel can't store (infinity or not-a-number).</exception>
+    private static object? Resolve(string name, string sheetName, object? value, XLDataType kind) => value switch
+    {
+        null or long => value,
+        double number when !double.IsFinite(number) => throw new TableFileException(
+            $"A changed cell on sheet {sheetName} in {name} holds a number Excel can't store (infinity or not-a-number). Nothing was saved."),
+        double => value,
+        string text when kind == XLDataType.DateTime
+            && DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) => date,
+        string => value,
+        _ => throw new ArgumentException($"Unexpected value type {value.GetType().Name}.", nameof(value)),
+    };
+
+    /// <summary>
+    /// Applies a change through ClosedXML, for changes that add or delete rows: sets updated cells, adds inserted rows
+    /// below the table, then removes deleted rows from the bottom up.
+    /// </summary>
+    private static void ApplyWithLibrary(IXLWorksheet sheet, SheetTable table, TableChanges change, TablePlan plan)
     {
         if (change.IsEmpty)
         {
@@ -92,24 +195,22 @@ public sealed class ExcelFile : ITableFile
         var layout = table.Layout;
         var lastColumn = layout.FirstColumn + table.Table.Headers.Count - 1;
 
-        foreach (var update in change.Updates)
+        foreach (var update in plan.Updates)
         {
-            SetValue(sheet.Cell(layout.DataRows[update.Row], layout.FirstColumn + update.Column), update.Value);
+            SetValue(sheet.Cell(update.Row, update.Column), update.Value);
         }
 
-        if (change.InsertedRows.Count > 0)
+        if (plan.Inserted.Count > 0)
         {
             // New rows go right below the table, shifting only the table's columns, so content beside it stays put.
             var last = layout.DataRows.Count > 0 ? layout.DataRows[^1] : layout.HeaderRow;
-            sheet.Range(last, layout.FirstColumn, last, lastColumn).InsertRowsBelow(change.InsertedRows.Count);
-            for (var i = 0; i < change.InsertedRows.Count; i++)
+            sheet.Range(last, layout.FirstColumn, last, lastColumn).InsertRowsBelow(plan.Inserted.Count);
+            for (var i = 0; i < plan.Inserted.Count; i++)
             {
-                var values = change.InsertedRows[i];
+                var values = plan.Inserted[i];
                 for (var column = 0; column < values.Count; column++)
                 {
-                    // The cell above shows what kind of value the column holds (a date, say).
-                    var template = sheet.Cell(last, layout.FirstColumn + column);
-                    SetValue(sheet.Cell(last + 1 + i, layout.FirstColumn + column), values[column], template);
+                    SetValue(sheet.Cell(last + 1 + i, layout.FirstColumn + column), values[column]);
                 }
             }
         }
@@ -120,13 +221,9 @@ public sealed class ExcelFile : ITableFile
         }
     }
 
-    /// <summary>
-    /// Sets a cell from a changed value: numbers as numbers, null as an empty cell, and text as text, except that an
-    /// ISO date written where the column holds dates is stored as a date, since dates are read as ISO text.
-    /// </summary>
-    private static void SetValue(IXLCell cell, object? value, IXLCell? template = null)
+    /// <summary>Sets a ClosedXML cell from a resolved value (see <see cref="Resolve"/>); null empties it.</summary>
+    private static void SetValue(IXLCell cell, object? value)
     {
-        var kind = (template ?? cell).DataType;
         switch (value)
         {
             case null:
@@ -138,8 +235,7 @@ public sealed class ExcelFile : ITableFile
             case double number:
                 cell.Value = number;
                 break;
-            case string text when kind == XLDataType.DateTime
-                && DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date):
+            case DateTime date:
                 cell.Value = date;
                 break;
             case string text:
@@ -150,6 +246,50 @@ public sealed class ExcelFile : ITableFile
         }
     }
 
+    /// <summary>
+    /// A table as it should read once the change is saved: updated cells as written, deleted rows gone, inserted rows
+    /// added, and (as the reader does) rows left with no value at all skipped.
+    /// </summary>
+    private static TableData Expected(TableData table, TableChanges change, TablePlan plan)
+    {
+        var width = table.Headers.Count;
+        var rows = table.Rows.Select(row => Padded(row, width)).ToList();
+        for (var i = 0; i < change.Updates.Count; i++)
+        {
+            var update = change.Updates[i];
+            rows[update.Row][update.Column] = CellText.From(plan.Updates[i].Value);
+        }
+
+        var deleted = change.DeletedRows.ToHashSet();
+        var inserted = plan.Inserted.Select(values => Padded([.. values.Select(CellText.From)], width));
+        var expected = rows.Where((_, i) => !deleted.Contains(i))
+            .Concat(inserted)
+            .Where(row => row.Any(cell => !string.IsNullOrWhiteSpace(cell)))
+            .Select(row => (IReadOnlyList<string?>)row)
+            .ToList();
+        return table with { Rows = expected };
+    }
+
+    /// <summary>A copy of a row, cut or padded with nulls to the table's width.</summary>
+    private static string?[] Padded(IReadOnlyList<string?> row, int width) =>
+        [.. Enumerable.Range(0, width).Select(i => i < row.Count ? row[i] : null)];
+
+    /// <summary>
+    /// The cell that shows what kind of value a cell's column holds: the cell itself, or when it is blank, the first
+    /// non-blank cell of its column in the table (so a date written into a blank date cell stays a date).
+    /// </summary>
+    private static IXLCell KindSource(IXLWorksheet sheet, SheetLayout layout, IXLCell cell)
+    {
+        if (!cell.IsEmpty())
+        {
+            return cell;
+        }
+
+        var column = cell.Address.ColumnNumber;
+        return layout.DataRows.Select(row => sheet.Cell(row, column)).FirstOrDefault(other => !other.IsEmpty()) ?? cell;
+    }
+
+    /// <summary>Refuses a change that would overwrite a formula with a value.</summary>
     private static void RefuseFormulaUpdates(string name, IXLWorksheet sheet, SheetLayout layout, TableChanges change)
     {
         foreach (var update in change.Updates)
@@ -193,6 +333,7 @@ public sealed class ExcelFile : ITableFile
         }
     }
 
+    /// <summary>Opens the workbook in ClosedXML, hiding the library's messages, which can quote cell text.</summary>
     private static XLWorkbook OpenWorkbook(string name, byte[] content)
     {
         try
@@ -206,3 +347,8 @@ public sealed class ExcelFile : ITableFile
         }
     }
 }
+
+/// <summary>What one table's change writes, with every value resolved as it will be stored.</summary>
+/// <param name="Updates">One write per updated cell, in the same order as the change's updates.</param>
+/// <param name="Inserted">The inserted rows' values, resolved.</param>
+internal sealed record TablePlan(IReadOnlyList<CellWrite> Updates, IReadOnlyList<IReadOnlyList<object?>> Inserted);
