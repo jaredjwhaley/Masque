@@ -6,37 +6,37 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/src/" />
-  <Folder Name="/src/S01_Core/">
-    <Project Path="src/S01_Core/C001_Core/C001_Core.csproj" />
-    <Project Path="src/S01_Core/C002_Vault/C002_Vault.csproj" />
-    <Project Path="src/S01_Core/C009_Data/C009_Data.csproj" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Masque.Core/Masque.Core.csproj" />
+    <Project Path="src/Core/Masque.Vault/Masque.Vault.csproj" />
+    <Project Path="src/Core/Masque.Data/Masque.Data.csproj" />
   </Folder>
-  <Folder Name="/src/S02_Adapters/">
-    <Project Path="src/S02_Adapters/C003_Csv/C003_Csv.csproj" />
-    <Project Path="src/S02_Adapters/C005_Excel/C005_Excel.csproj" />
-    <Project Path="src/S02_Adapters/C006_Sqlite/C006_Sqlite.csproj" />
-    <Project Path="src/S02_Adapters/C007_SqlServer/C007_SqlServer.csproj" />
-    <Project Path="src/S02_Adapters/C010_EntityFrameworkCore/C010_EntityFrameworkCore.csproj" />
+  <Folder Name="/src/Adapters/">
+    <Project Path="src/Adapters/Masque.Csv/Masque.Csv.csproj" />
+    <Project Path="src/Adapters/Masque.Excel/Masque.Excel.csproj" />
+    <Project Path="src/Adapters/Masque.Sqlite/Masque.Sqlite.csproj" />
+    <Project Path="src/Adapters/Masque.SqlServer/Masque.SqlServer.csproj" />
+    <Project Path="src/Adapters/Masque.EntityFrameworkCore/Masque.EntityFrameworkCore.csproj" />
   </Folder>
-  <Folder Name="/src/S03_Tools/">
-    <Project Path="src/S03_Tools/C004_Cli/C004_Cli.csproj" />
-    <Project Path="src/S03_Tools/C008_Mcp/C008_Mcp.csproj" />
+  <Folder Name="/src/Tools/">
+    <Project Path="src/Tools/Masque.Cli/Masque.Cli.csproj" />
+    <Project Path="src/Tools/Masque.Mcp/Masque.Mcp.csproj" />
   </Folder>
   <Folder Name="/tests/" />
-  <Folder Name="/tests/S01_Core/">
-    <Project Path="tests/S01_Core/C001_Core.Tests/C001_Core.Tests.csproj" />
-    <Project Path="tests/S01_Core/C002_Vault.Tests/C002_Vault.Tests.csproj" />
-    <Project Path="tests/S01_Core/C009_Data.Tests/C009_Data.Tests.csproj" />
+  <Folder Name="/tests/Core/">
+    <Project Path="tests/Core/Masque.Core.Tests/Masque.Core.Tests.csproj" />
+    <Project Path="tests/Core/Masque.Vault.Tests/Masque.Vault.Tests.csproj" />
+    <Project Path="tests/Core/Masque.Data.Tests/Masque.Data.Tests.csproj" />
   </Folder>
-  <Folder Name="/tests/S02_Adapters/">
-    <Project Path="tests/S02_Adapters/C003_Csv.Tests/C003_Csv.Tests.csproj" />
-    <Project Path="tests/S02_Adapters/C005_Excel.Tests/C005_Excel.Tests.csproj" />
-    <Project Path="tests/S02_Adapters/C006_Sqlite.Tests/C006_Sqlite.Tests.csproj" />
-    <Project Path="tests/S02_Adapters/C007_SqlServer.Tests/C007_SqlServer.Tests.csproj" />
-    <Project Path="tests/S02_Adapters/C010_EntityFrameworkCore.Tests/C010_EntityFrameworkCore.Tests.csproj" />
+  <Folder Name="/tests/Adapters/">
+    <Project Path="tests/Adapters/Masque.Csv.Tests/Masque.Csv.Tests.csproj" />
+    <Project Path="tests/Adapters/Masque.Excel.Tests/Masque.Excel.Tests.csproj" />
+    <Project Path="tests/Adapters/Masque.Sqlite.Tests/Masque.Sqlite.Tests.csproj" />
+    <Project Path="tests/Adapters/Masque.SqlServer.Tests/Masque.SqlServer.Tests.csproj" />
+    <Project Path="tests/Adapters/Masque.EntityFrameworkCore.Tests/Masque.EntityFrameworkCore.Tests.csproj" />
   </Folder>
-  <Folder Name="/tests/S03_Tools/">
-    <Project Path="tests/S03_Tools/C004_Cli.Tests/C004_Cli.Tests.csproj" />
-    <Project Path="tests/S03_Tools/C008_Mcp.Tests/C008_Mcp.Tests.csproj" />
+  <Folder Name="/tests/Tools/">
+    <Project Path="tests/Tools/Masque.Cli.Tests/Masque.Cli.Tests.csproj" />
+    <Project Path="tests/Tools/Masque.Mcp.Tests/Masque.Mcp.Tests.csproj" />
   </Folder>
 </Solution>

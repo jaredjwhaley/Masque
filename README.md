@@ -58,7 +58,7 @@ Exit codes: 0 done, 1 error, 2 review needed, 64 bad arguments.
 ### Install from source
 
 ```bash
-dotnet pack src/S03_Tools/C004_Cli -o nupkg
+dotnet pack src/Tools/Masque.Cli -o nupkg
 dotnet tool install --global Masque --add-source nupkg
 ```
 
@@ -145,10 +145,10 @@ A **source** is a CSV/TSV file, an Excel workbook (each sheet is a table), a SQL
 
 CSV and Excel tables are loaded into a private in-memory SQLite database for each call, so one SQL dialect covers every file type. `masque_query` gets a read-only copy. `masque_execute` runs the write on a writable copy, works out which cells and rows changed, and saves just those changes back to each file it touched, keeping the previous version beside it as `<name>.<date-time>.masque-backup.<ext>` (the data file's own extension, so tools that protect data files by extension protect backups too; folder scans skip them). With `saveAs`, the changes go to a new file in the same folder as the source instead: it must not exist yet and keeps the source's extension, the source is not touched, and no backup is made. The same-folder rule keeps the copy as protected as the source. An ISO date (`2026-11-27`) written into an Excel date column is stored as a date in that column's format. Saving is refused, leaving the file as it was, when the file changed on disk since it was read, is open in another program, or can't be saved safely (see the limits below).
 
-**Register it with Claude Code** (build first: `dotnet build src/S03_Tools/C008_Mcp -c Release`):
+**Register it with Claude Code** (build first: `dotnet build src/Tools/Masque.Mcp -c Release`):
 
 ```bash
-claude mcp add masque --scope user -e MASQUE_HOME=C:\Users\you\.masque -- dotnet <repo>/src/S03_Tools/C008_Mcp/bin/Release/net10.0/Masque.Mcp.dll
+claude mcp add masque --scope user -e MASQUE_HOME=C:\Users\you\.masque -- dotnet <repo>/src/Tools/Masque.Mcp/bin/Release/net10.0/Masque.Mcp.dll
 ```
 
 Set `MASQUE_HOME` to the same folder for the `masque` CLI too (a user environment variable), so both share one vault, one set of configs and one policy. Packaged apps such as Claude Desktop on Windows redirect `%LOCALAPPDATA%` to a private folder, so without it they would get a separate vault and different tokens.
@@ -215,20 +215,20 @@ dotnet test Masque.slnx
 ## Layout
 
 ```
-src/S01_Core/C001_Core/                        Masque.Core: types, detectors, configs, policy, SQL check, tokenizer, vault contract
-src/S01_Core/C002_Vault/                       Masque.Vault: encrypted SQLite vault, OS key protection
-src/S01_Core/C009_Data/                        Masque.Data: the gate and ADO.NET decorators, dialect contract, DI registration
-src/S02_Adapters/C003_Csv/                     Masque.Csv: CSV sampling and masked copies (CsvHelper)
-src/S02_Adapters/C005_Excel/                   Masque.Excel: workbook sheets as tables (ExcelDataReader)
-src/S02_Adapters/C006_Sqlite/                  Masque.Sqlite: SQLite dialect; hosts CSV/Excel tables in memory
-src/S02_Adapters/C007_SqlServer/               Masque.SqlServer: SQL Server dialect
-src/S02_Adapters/C010_EntityFrameworkCore/     Masque.EntityFrameworkCore: UseMasque interceptors for EF Core
-src/S03_Tools/C004_Cli/                        Masque.Cli: the `masque` command (packs as a dotnet tool)
-src/S03_Tools/C008_Mcp/                        Masque.Mcp: the `masque-mcp` MCP server (packs as a dotnet tool)
+src/Core/Masque.Core/                        Masque.Core: types, detectors, configs, policy, SQL check, tokenizer, vault contract
+src/Core/Masque.Vault/                       Masque.Vault: encrypted SQLite vault, OS key protection
+src/Core/Masque.Data/                        Masque.Data: the gate and ADO.NET decorators, dialect contract, DI registration
+src/Adapters/Masque.Csv/                     Masque.Csv: CSV sampling and masked copies (CsvHelper)
+src/Adapters/Masque.Excel/                   Masque.Excel: workbook sheets as tables (ExcelDataReader)
+src/Adapters/Masque.Sqlite/                  Masque.Sqlite: SQLite dialect; hosts CSV/Excel tables in memory
+src/Adapters/Masque.SqlServer/               Masque.SqlServer: SQL Server dialect
+src/Adapters/Masque.EntityFrameworkCore/     Masque.EntityFrameworkCore: UseMasque interceptors for EF Core
+src/Tools/Masque.Cli/                        Masque.Cli: the `masque` command (packs as a dotnet tool)
+src/Tools/Masque.Mcp/                        Masque.Mcp: the `masque-mcp` MCP server (packs as a dotnet tool)
 tests/<same sections>/<project>.Tests/         xUnit v3 + Shouldly tests, one project per source project
 ```
 
-SQL Server tests need LocalDB or a `MASQUE_TEST_SQLSERVER` connection string, and are skipped otherwise. Folders follow `<Area>/SNN_Section/CNNN_Name/`; assemblies keep clean names (`Masque.Core`).
+SQL Server tests need LocalDB or a `MASQUE_TEST_SQLSERVER` connection string, and are skipped otherwise. Projects live in `src/<Group>/Masque.<Part>/` (tests in `tests/<Group>/Masque.<Part>.Tests/`).
 
 ## Roadmap
 
