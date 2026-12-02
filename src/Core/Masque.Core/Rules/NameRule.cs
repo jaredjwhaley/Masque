@@ -31,8 +31,8 @@ public sealed class NameRule : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
     /// <inheritdoc />
-    public string Normalize(string raw) =>
-        string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+    public string Normalize(string rawValue) =>
+        string.Join(' ', rawValue.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt)

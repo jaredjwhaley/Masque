@@ -29,12 +29,12 @@ internal static class NumberPrecisionCheck
         var workbook = document.WorkbookPart;
         foreach (var sheet in workbook?.Workbook.Sheets?.Elements<Sheet>() ?? [])
         {
-            if (sheet.Id?.Value is not { } id || workbook!.GetPartById(id) is not WorksheetPart part)
+            if (sheet.Id?.Value is not { } id || workbook!.GetPartById(id) is not WorksheetPart worksheetPart)
             {
                 continue;
             }
 
-            var rounded = part.Worksheet.Descendants<Cell>().FirstOrDefault(WouldRound);
+            var rounded = worksheetPart.Worksheet.Descendants<Cell>().FirstOrDefault(WouldRound);
             if (rounded is not null)
             {
                 throw new TableFileException(

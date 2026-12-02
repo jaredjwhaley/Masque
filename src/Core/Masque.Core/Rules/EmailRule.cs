@@ -13,7 +13,7 @@ public sealed class EmailRule : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => raw.Trim().ToLowerInvariant();
+    public string Normalize(string rawValue) => rawValue.Trim().ToLowerInvariant();
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt) =>

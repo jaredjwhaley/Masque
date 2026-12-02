@@ -151,12 +151,12 @@ public sealed class MaskingConnectionTests
         using var harness = Create(reviewed: false);
         using var connection = harness.Gate().Wrap(harness.Inner);
 
-        var ex = Should.Throw<ReviewRequiredException>(() => Scalar(connection, "SELECT Ssn FROM People WHERE Id = 1"));
+        var exception = Should.Throw<ReviewRequiredException>(() => Scalar(connection, "SELECT Ssn FROM People WHERE Id = 1"));
 
-        var pending = ex.Pending.ShouldHaveSingleItem();
-        pending.Table.ShouldBe("People");
-        pending.Config.ReviewedByPerson.ShouldBeFalse();
-        File.Exists(pending.ConfigPath).ShouldBeTrue();
+        var pendingConfig = exception.Pending.ShouldHaveSingleItem();
+        pendingConfig.Table.ShouldBe("People");
+        pendingConfig.Config.ReviewedByPerson.ShouldBeFalse();
+        File.Exists(pendingConfig.ConfigPath).ShouldBeTrue();
     }
 
     /// <summary>Once a person marks the proposal reviewed, the same query runs.</summary>
@@ -165,9 +165,9 @@ public sealed class MaskingConnectionTests
     {
         using var harness = Create(reviewed: false);
         using var connection = harness.Gate().Wrap(harness.Inner);
-        var pending = Should.Throw<ReviewRequiredException>(() => Scalar(connection, "SELECT Ssn FROM People")).Pending.Single();
+        var pendingConfig = Should.Throw<ReviewRequiredException>(() => Scalar(connection, "SELECT Ssn FROM People")).Pending.Single();
 
-        harness.Configs.Save(pending.Config with { ReviewedByPerson = true });
+        harness.Configs.Save(pendingConfig.Config with { ReviewedByPerson = true });
 
         Scalar(connection, "SELECT Ssn FROM People WHERE Id = 1").ShouldNotBe(AliceSsn);
     }
@@ -400,11 +400,11 @@ public sealed class MaskingConnectionTests
         using var harness = Create();
         using var connection = harness.Gate(Writer()).Wrap(harness.Inner);
 
-        var ex = Should.Throw<QueryFailedException>(() =>
+        var exception = Should.Throw<QueryFailedException>(() =>
             Execute(connection, "INSERT INTO People (Id, FullName) VALUES (1, 'Dup Person')"));
 
-        ex.Message.ShouldNotContain("Dup Person");
-        ex.InnerException.ShouldBeNull();
+        exception.Message.ShouldNotContain("Dup Person");
+        exception.InnerException.ShouldBeNull();
     }
 
     /// <summary>Errors about the query text itself (a misspelt column) are shown, since they only repeat the SQL.</summary>

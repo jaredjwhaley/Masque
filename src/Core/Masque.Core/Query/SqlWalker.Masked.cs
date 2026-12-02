@@ -38,22 +38,22 @@ internal sealed partial class SqlWalker
     };
 
     /// <summary>Handles a name: a function, an alias, an unmasked column (ignored) or a masked column (checked).</summary>
-    private int OnName(int i)
+    private int OnName(int tokenIndex)
     {
-        var end = ChainEnd(_t, i);
+        var end = ChainEnd(_tokens, tokenIndex);
 
-        if (end + 1 < _t.Count && _t[end + 1].IsSymbol("("))
+        if (end + 1 < _tokens.Count && _tokens[end + 1].IsSymbol("("))
         {
             return end + 1; // A function's name; the parenthesis opens its scope.
         }
 
-        if (i > 0 && _t[i - 1].IsWord("AS"))
+        if (tokenIndex > 0 && _tokens[tokenIndex - 1].IsWord("AS"))
         {
             return end + 1; // An alias being defined, or a type in CAST(x AS type).
         }
 
-        var column = _t[end].Text;
-        return _masked.TryGetValue(column, out var type) ? CheckMasked(i, end, column, type) : end + 1;
+        var column = _tokens[end].Text;
+        return _maskedColumns.TryGetValue(column, out var type) ? CheckMasked(tokenIndex, end, column, type) : end + 1;
     }
 
     /// <summary>Allows a masked column reference at <paramref name="start"/>..<paramref name="end"/> or refuses it.</summary>
@@ -64,7 +64,7 @@ internal sealed partial class SqlWalker
 
         // An UPDATE's SET target: the caller may write it, with a single value they supply.
         if (scope.Kind == ScopeKind.Root && scope.Clause == Clause.Set && start == scope.ItemStart
-            && end + 1 < _t.Count && _t[end + 1].IsSymbol("="))
+            && end + 1 < _tokens.Count && _tokens[end + 1].IsSymbol("="))
         {
             var value = end + 2;
             if (!IsSingleValue(value, value) || !IsSetItemEnd(value + 1))
@@ -95,16 +95,16 @@ internal sealed partial class SqlWalker
 
         // A GROUP BY item.
         if (scope.IsQuery && scope.Clause == Clause.GroupBy
-            && (_t[start - 1].IsWord("BY") || _t[start - 1].IsSymbol(","))
-            && (end + 1 >= _t.Count || _t[end + 1].IsSymbol(",") || _t[end + 1].IsSymbol(")") || IsWordIn(_t[end + 1], GroupItemEnds)))
+            && (_tokens[start - 1].IsWord("BY") || _tokens[start - 1].IsSymbol(","))
+            && (end + 1 >= _tokens.Count || _tokens[end + 1].IsSymbol(",") || _tokens[end + 1].IsSymbol(")") || IsWordIn(_tokens[end + 1], GroupItemEnds)))
         {
             return end + 1;
         }
 
         // COUNT(col) or COUNT(DISTINCT col).
         if (scope.Kind == ScopeKind.Function && string.Equals(scope.FunctionName, "COUNT", StringComparison.OrdinalIgnoreCase)
-            && end + 1 == _match[scope.Open]
-            && (start - 1 == scope.Open || (start - 2 == scope.Open && _t[start - 1].IsWord("DISTINCT"))))
+            && end + 1 == _matchingParenthesis[scope.Open]
+            && (start - 1 == scope.Open || (start - 2 == scope.Open && _tokens[start - 1].IsWord("DISTINCT"))))
         {
             return end + 1;
         }
@@ -114,23 +114,23 @@ internal sealed partial class SqlWalker
     }
 
     /// <summary>The index after a select item's optional alias, or -1 when the item doesn't end there.</summary>
-    private int SelectItemEnd(int k)
+    private int SelectItemEnd(int tokenIndex)
     {
-        if (IsSelectItemBoundary(k))
+        if (IsSelectItemBoundary(tokenIndex))
         {
-            return k;
+            return tokenIndex;
         }
 
-        if (k < _t.Count && _t[k].IsWord("AS"))
+        if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("AS"))
         {
-            return k + 1 < _t.Count && SqlKeywords.IsName(_t[k + 1]) && IsSelectItemBoundary(k + 2) ? k + 2 : -1;
+            return tokenIndex + 1 < _tokens.Count && SqlKeywords.IsName(_tokens[tokenIndex + 1]) && IsSelectItemBoundary(tokenIndex + 2) ? tokenIndex + 2 : -1;
         }
 
-        return k < _t.Count && SqlKeywords.IsName(_t[k]) && IsSelectItemBoundary(k + 1) ? k + 1 : -1;
+        return tokenIndex < _tokens.Count && SqlKeywords.IsName(_tokens[tokenIndex]) && IsSelectItemBoundary(tokenIndex + 1) ? tokenIndex + 1 : -1;
     }
 
-    private bool IsSelectItemBoundary(int k) =>
-        k >= _t.Count || _t[k].IsSymbol(",") || _t[k].IsSymbol(")") || _t[k].IsWord("FROM");
+    private bool IsSelectItemBoundary(int tokenIndex) =>
+        tokenIndex >= _tokens.Count || _tokens[tokenIndex].IsSymbol(",") || _tokens[tokenIndex].IsSymbol(")") || _tokens[tokenIndex].IsWord("FROM");
 
     /// <summary>
     /// Allows <c>col OP value</c>, <c>value OP col</c>, <c>col IS [NOT] NULL</c> and <c>col [NOT] IN (values)</c>
@@ -153,7 +153,7 @@ internal sealed partial class SqlWalker
             if (last >= 0 && IsConditionEnd(last + 1, effective))
             {
                 // After = or <> the one literal is the whole right side; after IN the literals are list items.
-                var comparison = IsEqualityOperator(_t[end + 1]) ? Comparison(start, last, start, end, _t[end + 1]) : null;
+                var comparison = IsEqualityOperator(_tokens[end + 1]) ? Comparison(start, last, start, end, _tokens[end + 1]) : null;
                 AddFilters(literals, type, comparison);
                 return last + 1;
             }
@@ -162,12 +162,12 @@ internal sealed partial class SqlWalker
         }
 
         // Masked column on the right of = or <>.
-        if (start >= 2 && IsEqualityOperator(_t[start - 1]))
+        if (start >= 2 && IsEqualityOperator(_tokens[start - 1]))
         {
             var first = ReadLeftOperand(start - 2, literals);
             if (first >= 0 && IsConditionStart(first - 1) && IsConditionEnd(end + 1, effective))
             {
-                AddFilters(literals, type, Comparison(first, end, start, end, _t[start - 1]));
+                AddFilters(literals, type, Comparison(first, end, start, end, _tokens[start - 1]));
                 return end + 1;
             }
         }
@@ -180,125 +180,125 @@ internal sealed partial class SqlWalker
     /// <param name="last">The condition's last token.</param>
     /// <param name="columnFirst">The masked column's first token (its qualifier, if any).</param>
     /// <param name="columnLast">The masked column's last token.</param>
-    /// <param name="op">The equality operator.</param>
-    private TokenComparison Comparison(int first, int last, int columnFirst, int columnLast, SqlToken op)
+    /// <param name="operatorToken">The equality operator.</param>
+    private TokenComparison Comparison(int first, int last, int columnFirst, int columnLast, SqlToken operatorToken)
     {
-        var start = _t[first].Start;
-        var columnStart = _t[columnFirst].Start;
+        var start = _tokens[first].Start;
+        var columnStart = _tokens[columnFirst].Start;
         return new TokenComparison(
             start,
-            _t[last].Start + _t[last].Length - start,
+            _tokens[last].Start + _tokens[last].Length - start,
             columnStart,
-            _t[columnLast].Start + _t[columnLast].Length - columnStart,
-            Negated: op.Text is "<>" or "!=");
+            _tokens[columnLast].Start + _tokens[columnLast].Length - columnStart,
+            Negated: operatorToken.Text is "<>" or "!=");
     }
 
     /// <summary>Reads the operator and right side after a masked column; returns the condition's last index or -1.</summary>
-    private int ReadRightSide(int j, string column, List<int> literals)
+    private int ReadRightSide(int tokenIndex, string column, List<int> literals)
     {
-        if (j >= _t.Count)
+        if (tokenIndex >= _tokens.Count)
         {
             return -1;
         }
 
-        if (IsEqualityOperator(_t[j]))
+        if (IsEqualityOperator(_tokens[tokenIndex]))
         {
-            return ReadRightOperand(j + 1, literals);
+            return ReadRightOperand(tokenIndex + 1, literals);
         }
 
-        if (_t[j].IsWord("IS"))
+        if (_tokens[tokenIndex].IsWord("IS"))
         {
-            var k = _t.Count > j + 1 && _t[j + 1].IsWord("NOT") ? j + 2 : j + 1;
-            return k < _t.Count && _t[k].IsWord("NULL") ? k : -1;
+            var nullKeywordIndex = _tokens.Count > tokenIndex + 1 && _tokens[tokenIndex + 1].IsWord("NOT") ? tokenIndex + 2 : tokenIndex + 1;
+            return nullKeywordIndex < _tokens.Count && _tokens[nullKeywordIndex].IsWord("NULL") ? nullKeywordIndex : -1;
         }
 
-        var inAt = _t[j].IsWord("NOT") ? j + 1 : j;
-        return inAt < _t.Count && _t[inAt].IsWord("IN") ? ReadInList(inAt + 1, column, literals) : -1;
+        var inKeywordIndex = _tokens[tokenIndex].IsWord("NOT") ? tokenIndex + 1 : tokenIndex;
+        return inKeywordIndex < _tokens.Count && _tokens[inKeywordIndex].IsWord("IN") ? ReadInList(inKeywordIndex + 1, column, literals) : -1;
     }
 
     /// <summary>A value, or another masked column, after an equality operator; returns its last index or -1.</summary>
-    private int ReadRightOperand(int k, List<int> literals)
+    private int ReadRightOperand(int tokenIndex, List<int> literals)
     {
-        if (k >= _t.Count)
+        if (tokenIndex >= _tokens.Count)
         {
             return -1;
         }
 
-        if (IsValue(_t[k]))
+        if (IsValue(_tokens[tokenIndex]))
         {
-            literals.Add(k);
-            return k;
+            literals.Add(tokenIndex);
+            return tokenIndex;
         }
 
-        if (!SqlKeywords.IsName(_t[k]))
+        if (!SqlKeywords.IsName(_tokens[tokenIndex]))
         {
             return -1;
         }
 
-        var last = ChainEnd(_t, k);
-        var isFunction = last + 1 < _t.Count && _t[last + 1].IsSymbol("(");
-        return !isFunction && _masked.ContainsKey(_t[last].Text) ? last : -1;
+        var last = ChainEnd(_tokens, tokenIndex);
+        var isFunction = last + 1 < _tokens.Count && _tokens[last + 1].IsSymbol("(");
+        return !isFunction && _maskedColumns.ContainsKey(_tokens[last].Text) ? last : -1;
     }
 
-    /// <summary>A value, or another masked column, ending at <paramref name="k"/>; returns its first index or -1.</summary>
-    private int ReadLeftOperand(int k, List<int> literals)
+    /// <summary>A value, or another masked column, ending at <paramref name="tokenIndex"/>; returns its first index or -1.</summary>
+    private int ReadLeftOperand(int tokenIndex, List<int> literals)
     {
-        if (IsValue(_t[k]))
+        if (IsValue(_tokens[tokenIndex]))
         {
-            literals.Add(k);
-            return k;
+            literals.Add(tokenIndex);
+            return tokenIndex;
         }
 
-        if (_t[k].Kind is not (SqlTokenKind.Word or SqlTokenKind.QuotedName) || !_masked.ContainsKey(_t[k].Text))
+        if (_tokens[tokenIndex].Kind is not (SqlTokenKind.Word or SqlTokenKind.QuotedName) || !_maskedColumns.ContainsKey(_tokens[tokenIndex].Text))
         {
             return -1;
         }
 
-        var first = k;
-        while (first >= 2 && _t[first - 1].IsSymbol(".") && _t[first - 2].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName)
+        var first = tokenIndex;
+        while (first >= 2 && _tokens[first - 1].IsSymbol(".") && _tokens[first - 2].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName)
         {
             first -= 2;
         }
 
-        return SqlKeywords.IsName(_t[first]) ? first : -1;
+        return SqlKeywords.IsName(_tokens[first]) ? first : -1;
     }
 
     /// <summary>A parenthesised list of values after IN; returns the closing parenthesis's index or -1.</summary>
     private int ReadInList(int open, string column, List<int> literals)
     {
-        if (open >= _t.Count || !_t[open].IsSymbol("("))
+        if (open >= _tokens.Count || !_tokens[open].IsSymbol("("))
         {
             return -1;
         }
 
-        if (open + 1 < _t.Count && (_t[open + 1].IsWord("SELECT") || _t[open + 1].IsWord("WITH")))
+        if (open + 1 < _tokens.Count && (_tokens[open + 1].IsWord("SELECT") || _tokens[open + 1].IsWord("WITH")))
         {
             throw Refuse(column, "can't be compared with IN (SELECT ...), which would compare it with whatever the subquery " +
                 "returns; use EXISTS or a JOIN on = instead");
         }
 
-        var close = _match[open];
+        var close = _matchingParenthesis[open];
         if (close == open + 1)
         {
             return -1;
         }
 
-        for (var j = open + 1; j < close; j++)
+        for (var groupTokenIndex = open + 1; groupTokenIndex < close; groupTokenIndex++)
         {
-            var isValuePosition = (j - open) % 2 == 1;
-            if (isValuePosition && !IsValue(_t[j]))
+            var isValuePosition = (groupTokenIndex - open) % 2 == 1;
+            if (isValuePosition && !IsValue(_tokens[groupTokenIndex]))
             {
                 return -1;
             }
 
-            if (!isValuePosition && !_t[j].IsSymbol(","))
+            if (!isValuePosition && !_tokens[groupTokenIndex].IsSymbol(","))
             {
                 return -1;
             }
 
             if (isValuePosition)
             {
-                literals.Add(j);
+                literals.Add(groupTokenIndex);
             }
         }
 
@@ -312,7 +312,7 @@ internal sealed partial class SqlWalker
     /// </summary>
     private void AddFilters(List<int> indexes, SensitiveDataType type, TokenComparison? comparison)
     {
-        foreach (var token in indexes.Select(i => _t[i]))
+        foreach (var token in indexes.Select(index => _tokens[index]))
         {
             var kind = token.Kind switch
             {
@@ -337,20 +337,20 @@ internal sealed partial class SqlWalker
     {
         var columns = _insertColumns!;
         var items = new List<(int First, int Last)>();
-        var close = _match[open];
+        var close = _matchingParenthesis[open];
         if (close > open + 1)
         {
             var first = open + 1;
-            for (var j = open + 1; j < close; j++)
+            for (var groupTokenIndex = open + 1; groupTokenIndex < close; groupTokenIndex++)
             {
-                if (_t[j].IsSymbol("("))
+                if (_tokens[groupTokenIndex].IsSymbol("("))
                 {
-                    j = _match[j]; // Skip a nested group, function call or subquery whole.
+                    groupTokenIndex = _matchingParenthesis[groupTokenIndex]; // Skip a nested group, function call or subquery whole.
                 }
-                else if (_t[j].IsSymbol(","))
+                else if (_tokens[groupTokenIndex].IsSymbol(","))
                 {
-                    items.Add((first, j - 1));
-                    first = j + 1;
+                    items.Add((first, groupTokenIndex - 1));
+                    first = groupTokenIndex + 1;
                 }
             }
 
@@ -362,17 +362,17 @@ internal sealed partial class SqlWalker
             throw new QueryRejectedException("Each VALUES row needs one value per listed column, in the same order.");
         }
 
-        for (var p = 0; p < columns.Count; p++)
+        for (var columnIndex = 0; columnIndex < columns.Count; columnIndex++)
         {
-            if (columns[p].Type is not { } type)
+            if (columns[columnIndex].Type is not { } type)
             {
                 continue;
             }
 
-            var (itemFirst, itemLast) = items[p];
+            var (itemFirst, itemLast) = items[columnIndex];
             if (!IsSingleValue(itemFirst, itemLast))
             {
-                throw Refuse(columns[p].Name, SingleValueRule);
+                throw Refuse(columns[columnIndex].Name, SingleValueRule);
             }
 
             RecordWritten(itemFirst, type);
@@ -385,34 +385,34 @@ internal sealed partial class SqlWalker
     /// name, so a token in it couldn't be swapped for its real value.
     /// </summary>
     private bool IsSingleValue(int first, int last) =>
-        first == last && first < _t.Count && IsValue(_t[first])
-        && !(_t[first].Kind == SqlTokenKind.Parameter && _t[first].Text.StartsWith('?'));
+        first == last && first < _tokens.Count && IsValue(_tokens[first])
+        && !(_tokens[first].Kind == SqlTokenKind.Parameter && _tokens[first].Text.StartsWith('?'));
 
-    /// <summary>Whether a SET item ends at <paramref name="k"/>: the next item, WHERE, FROM or the end.</summary>
-    private bool IsSetItemEnd(int k) =>
-        k >= _t.Count || _t[k].IsSymbol(",") || _t[k].IsWord("WHERE") || _t[k].IsWord("FROM");
+    /// <summary>Whether a SET item ends at <paramref name="tokenIndex"/>: the next item, WHERE, FROM or the end.</summary>
+    private bool IsSetItemEnd(int tokenIndex) =>
+        tokenIndex >= _tokens.Count || _tokens[tokenIndex].IsSymbol(",") || _tokens[tokenIndex].IsWord("WHERE") || _tokens[tokenIndex].IsWord("FROM");
 
     private const string SingleValueRule =
         "can only be written with a single value: a quoted value, a number, NULL or a named parameter (@name). That " +
         "lets Masque swap a token for its real value, and keeps other columns from being copied into it";
 
-    private bool IsConditionStart(int k)
+    private bool IsConditionStart(int tokenIndex)
     {
-        if (k < 0)
+        if (tokenIndex < 0)
         {
             return false;
         }
 
         // An opening parenthesis counts only when it is a plain group the column sits directly in.
-        return IsWordIn(_t[k], ConditionStarts)
-            || (_t[k].IsSymbol("(") && Current.Kind == ScopeKind.Group && Current.Open == k);
+        return IsWordIn(_tokens[tokenIndex], ConditionStarts)
+            || (_tokens[tokenIndex].IsSymbol("(") && Current.Kind == ScopeKind.Group && Current.Open == tokenIndex);
     }
 
-    private bool IsConditionEnd(int k, Scope effective) =>
-        k >= _t.Count
-        || _t[k].IsSymbol(")")
-        || (_t[k].IsSymbol(",") && effective.Clause == Clause.On)
-        || IsWordIn(_t[k], ConditionEnds);
+    private bool IsConditionEnd(int tokenIndex, Scope effective) =>
+        tokenIndex >= _tokens.Count
+        || _tokens[tokenIndex].IsSymbol(")")
+        || (_tokens[tokenIndex].IsSymbol(",") && effective.Clause == Clause.On)
+        || IsWordIn(_tokens[tokenIndex], ConditionEnds);
 
     private static bool IsValue(SqlToken token) =>
         token.Kind is SqlTokenKind.String or SqlTokenKind.Number or SqlTokenKind.Parameter || token.IsWord("NULL");
@@ -426,8 +426,8 @@ internal sealed partial class SqlWalker
     /// <summary>Explains, without quoting any value, why a masked column use was refused.</summary>
     private string Reason(Scope scope, Scope effective, int start, int end)
     {
-        var next = end + 1 < _t.Count ? _t[end + 1] : SqlToken.None;
-        var afterNot = next.IsWord("NOT") && end + 2 < _t.Count ? _t[end + 2] : next;
+        var next = end + 1 < _tokens.Count ? _tokens[end + 1] : SqlToken.None;
+        var afterNot = next.IsWord("NOT") && end + 2 < _tokens.Count ? _tokens[end + 2] : next;
 
         if (effective.Clause == Clause.Set)
         {

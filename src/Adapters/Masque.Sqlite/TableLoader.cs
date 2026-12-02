@@ -28,8 +28,8 @@ internal static class TableLoader
     public static IReadOnlyList<TableShape> Shapes(IReadOnlyList<TableData> tables)
     {
         var tableNames = SqlName.MakeUnique(tables.Select(t => t.Name), "Table");
-        return tables.Select((table, i) => new TableShape(
-            tableNames[i],
+        return tables.Select((table, tableIndex) => new TableShape(
+            tableNames[tableIndex],
             SqlName.MakeUnique(table.Headers, "Column"),
             table.ColumnSamples(table.Rows.Count).Select(InferType).ToList())).ToList();
     }
@@ -101,18 +101,18 @@ internal static class TableLoader
     /// <summary>The narrowest type every non-blank value fits; blank columns are text.</summary>
     private static ColumnType InferType(IReadOnlyList<string?> values)
     {
-        var present = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim()).ToList();
-        if (present.Count == 0 || present.Any(HasLeadingZero))
+        var nonBlankValues = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim()).ToList();
+        if (nonBlankValues.Count == 0 || nonBlankValues.Any(HasLeadingZero))
         {
             return ColumnType.Text;
         }
 
-        if (present.All(v => long.TryParse(v, Numeric & ~NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _)))
+        if (nonBlankValues.All(v => long.TryParse(v, Numeric & ~NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _)))
         {
             return ColumnType.Integer;
         }
 
-        return present.All(v => double.TryParse(v, Numeric, CultureInfo.InvariantCulture, out _)) ? ColumnType.Real : ColumnType.Text;
+        return nonBlankValues.All(v => double.TryParse(v, Numeric, CultureInfo.InvariantCulture, out _)) ? ColumnType.Real : ColumnType.Text;
     }
 
     /// <summary>"02134" or "-007": a leading zero that a number would drop. "0" and "0.5" don't count.</summary>

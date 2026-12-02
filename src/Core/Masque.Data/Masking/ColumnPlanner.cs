@@ -18,21 +18,21 @@ internal sealed class ColumnPlanner(TableReviewer reviewer)
     /// <param name="columns">The result's columns, with lineage.</param>
     /// <param name="session">The connection the result came from.</param>
     /// <param name="grant">What the caller may see raw.</param>
-    /// <param name="review">The statement's review, whose masked names cover computed copies of masked columns.</param>
+    /// <param name="statementReview">The statement's review, whose masked names cover computed copies of masked columns.</param>
     /// <returns>One plan per column, in order.</returns>
     /// <exception cref="ReviewRequiredException">A source table (one reached through a view, say) still needs review.</exception>
-    public IReadOnlyList<ColumnMasking> Plan(IReadOnlyList<ResultColumn> columns, MasqueSession session, AccessGrant grant, StatementReview review)
+    public IReadOnlyList<ColumnMasking> Plan(IReadOnlyList<ResultColumn> columns, MasqueSession session, AccessGrant grant, StatementReview statementReview)
     {
-        var pending = new List<TableConfig>();
-        var plans = columns.Select(column => PlanColumn(column, session, grant, review, pending)).ToList();
-        return pending.Count > 0 ? throw new ReviewRequiredException(pending) : plans;
+        var pendingConfigs = new List<TableConfig>();
+        var columnMaskings = columns.Select(column => PlanColumn(column, session, grant, statementReview, pendingConfigs)).ToList();
+        return pendingConfigs.Count > 0 ? throw new ReviewRequiredException(pendingConfigs) : columnMaskings;
     }
 
-    private ColumnMasking PlanColumn(ResultColumn column, MasqueSession session, AccessGrant grant, StatementReview review, List<TableConfig> pending)
+    private ColumnMasking PlanColumn(ResultColumn column, MasqueSession session, AccessGrant grant, StatementReview statementReview, List<TableConfig> pendingConfigs)
     {
         if (!column.IsTraced)
         {
-            return review.MaskedNames.TryGetValue(column.Name, out var maskedType)
+            return statementReview.MaskedNames.TryGetValue(column.Name, out var maskedType)
                 ? new ColumnMasking(column.Name, MaskAction.Tokenize, maskedType, "computed from a masked column")
                 : new ColumnMasking(column.Name, MaskAction.CheckComputed, SensitiveDataType.FreeText,
                     "computed value; numbers pass, text is masked as free text");
@@ -45,7 +45,7 @@ internal sealed class ColumnPlanner(TableReviewer reviewer)
                 "its source table isn't one the database lists; masked as free text");
         }
 
-        var config = reviewer.Reviewed(session, table, pending);
+        var config = reviewer.Reviewed(session, table, pendingConfigs);
         if (config is null)
         {
             return new ColumnMasking(column.Name, MaskAction.Tokenize, SensitiveDataType.FreeText, "source table awaits review");

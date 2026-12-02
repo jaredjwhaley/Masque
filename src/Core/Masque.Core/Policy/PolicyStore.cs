@@ -45,10 +45,10 @@ public static class PolicyStore
                 ?? throw new PolicyException($"The policy file {path} is empty.");
             return file.ToPolicy();
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             // The parser's message can quote the file's text, so only the path and the error kind are reported.
-            throw new PolicyException($"The policy file {path} could not be read ({ex.GetType().Name}). Fix or remove it.");
+            throw new PolicyException($"The policy file {path} could not be read ({exception.GetType().Name}). Fix or remove it.");
         }
     }
 

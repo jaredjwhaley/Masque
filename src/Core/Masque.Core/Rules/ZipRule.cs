@@ -25,7 +25,7 @@ public sealed partial class ZipRule : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Transform;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => raw.Trim();
+    public string Normalize(string rawValue) => rawValue.Trim();
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt)

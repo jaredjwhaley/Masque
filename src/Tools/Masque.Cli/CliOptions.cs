@@ -49,9 +49,9 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
         """;
 
     /// <summary>True when the arguments ask for help.</summary>
-    /// <param name="args">The command-line arguments.</param>
+    /// <param name="arguments">The command-line arguments.</param>
     /// <returns>Whether --help or -h is present.</returns>
-    public static bool IsHelp(IReadOnlyList<string> args) => args.Any(a => a is "--help" or "-h");
+    public static bool IsHelp(IReadOnlyList<string> arguments) => arguments.Any(argument => argument is "--help" or "-h");
 
     /// <summary>The default output path: the input's name with ".masque" before the extension.</summary>
     /// <param name="inputPath">The input file.</param>
@@ -63,38 +63,38 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
     }
 
     /// <summary>Parses the command line.</summary>
-    /// <param name="args">The command-line arguments.</param>
+    /// <param name="arguments">The command-line arguments.</param>
     /// <param name="options">The options, when parsing succeeds.</param>
     /// <param name="error">What was wrong, when parsing fails.</param>
     /// <returns>Whether the arguments were valid.</returns>
-    public static bool TryParse(IReadOnlyList<string> args, out CliOptions? options, out string? error)
+    public static bool TryParse(IReadOnlyList<string> arguments, out CliOptions? options, out string? error)
     {
         options = null;
         string? input = null, output = null, vault = null, configs = null;
         var accept = false;
 
-        for (var i = 0; i < args.Count; i++)
+        for (var argumentIndex = 0; argumentIndex < arguments.Count; argumentIndex++)
         {
-            var arg = args[i];
-            switch (arg)
+            var argument = arguments[argumentIndex];
+            switch (argument)
             {
                 case "--accept":
                     accept = true;
                     break;
                 case "--out" or "--vault" or "--configs":
-                    if (i + 1 >= args.Count)
+                    if (argumentIndex + 1 >= arguments.Count)
                     {
-                        error = $"{arg} needs a value.";
+                        error = $"{argument} needs a value.";
                         return false;
                     }
 
-                    var value = args[++i];
-                    if (arg == "--out") output = value;
-                    else if (arg == "--vault") vault = value;
+                    var value = arguments[++argumentIndex];
+                    if (argument == "--out") output = value;
+                    else if (argument == "--vault") vault = value;
                     else configs = value;
                     break;
-                case not null when arg.StartsWith('-'):
-                    error = $"Unknown option {arg}.";
+                case not null when argument.StartsWith('-'):
+                    error = $"Unknown option {argument}.";
                     return false;
                 default:
                     if (input is not null)
@@ -103,7 +103,7 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
                         return false;
                     }
 
-                    input = arg;
+                    input = argument;
                     break;
             }
         }

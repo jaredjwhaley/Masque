@@ -36,16 +36,16 @@ public static class MasqueFileNames
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var full = Path.GetFullPath(path);
-        var folder = Path.GetDirectoryName(full)!;
-        var stem = Path.GetFileNameWithoutExtension(full);
-        var extension = Path.GetExtension(full);
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var fullPath = Path.GetFullPath(path);
+        var folder = Path.GetDirectoryName(fullPath)!;
+        var stem = Path.GetFileNameWithoutExtension(fullPath);
+        var extension = Path.GetExtension(fullPath);
+        var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 
-        var backup = Path.Combine(folder, $"{stem}.{stamp}{BackupMarker}{extension}");
-        for (var n = 2; File.Exists(backup); n++)
+        var backup = Path.Combine(folder, $"{stem}.{timestamp}{BackupMarker}{extension}");
+        for (var duplicateNumber = 2; File.Exists(backup); duplicateNumber++)
         {
-            backup = Path.Combine(folder, $"{stem}.{stamp}-{n}{BackupMarker}{extension}");
+            backup = Path.Combine(folder, $"{stem}.{timestamp}-{duplicateNumber}{BackupMarker}{extension}");
         }
 
         return backup;
@@ -70,11 +70,11 @@ public static class MasqueFileNames
 
     /// <summary>Refuses a file that is gone or changed on disk since it was read.</summary>
     /// <param name="path">The file.</param>
-    /// <param name="loaded">Its stamp when it was read.</param>
+    /// <param name="loadedStamp">Its stamp when it was read.</param>
     /// <exception cref="TableFileException">The file changed.</exception>
-    public static void EnsureUnchanged(string path, FileStamp loaded)
+    public static void EnsureUnchanged(string path, FileStamp loadedStamp)
     {
-        if (!File.Exists(path) || FileStamp.Of(path) != loaded)
+        if (!File.Exists(path) || FileStamp.Of(path) != loadedStamp)
         {
             throw new TableFileException(
                 $"{Path.GetFileName(path)} changed on disk after Masque read it, so it was not saved. Run the statement again to work on the current file.");

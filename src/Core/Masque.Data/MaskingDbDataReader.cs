@@ -19,23 +19,23 @@ public sealed class MaskingDbDataReader : DbDataReader
 {
     private readonly DbDataReader _inner;
     private readonly IReadOnlyList<ResultColumn> _columns;
-    private readonly IReadOnlyList<ColumnMasking> _plans;
+    private readonly IReadOnlyList<ColumnMasking> _columnMaskings;
     private readonly ValueMasker _masker;
-    private readonly PreparedCommand _prepared;
-    private readonly object?[] _row;
+    private readonly PreparedCommand _preparedCommand;
+    private readonly object?[] _rowValues;
     private readonly bool[] _rowMasked;
     private readonly bool[] _rowLoaded;
     private bool _closed;
 
     internal MaskingDbDataReader(
-        DbDataReader inner, IReadOnlyList<ResultColumn> columns, IReadOnlyList<ColumnMasking> plans, ValueMasker masker, PreparedCommand prepared)
+        DbDataReader inner, IReadOnlyList<ResultColumn> columns, IReadOnlyList<ColumnMasking> columnMaskings, ValueMasker masker, PreparedCommand preparedCommand)
     {
         _inner = inner;
         _columns = columns;
-        _plans = plans;
+        _columnMaskings = columnMaskings;
         _masker = masker;
-        _prepared = prepared;
-        _row = new object?[columns.Count];
+        _preparedCommand = preparedCommand;
+        _rowValues = new object?[columns.Count];
         _rowMasked = new bool[columns.Count];
         _rowLoaded = new bool[columns.Count];
     }
@@ -78,9 +78,9 @@ public sealed class MaskingDbDataReader : DbDataReader
         {
             return Advance(_inner.Read());
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw _prepared.Session.Dialect.Describe(ex);
+            throw _preparedCommand.Session.Dialect.Describe(exception);
         }
     }
 
@@ -91,9 +91,9 @@ public sealed class MaskingDbDataReader : DbDataReader
         {
             return Advance(await _inner.ReadAsync(cancellationToken).ConfigureAwait(false));
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw _prepared.Session.Dialect.Describe(ex);
+            throw _preparedCommand.Session.Dialect.Describe(exception);
         }
     }
 
@@ -126,8 +126,8 @@ public sealed class MaskingDbDataReader : DbDataReader
     /// <inheritdoc />
     public override string GetString(int ordinal)
     {
-        var value = Value(ordinal, out var masked);
-        return masked ? (string)value : _inner.GetString(_columns[ordinal].Ordinal);
+        var value = Value(ordinal, out var wasMasked);
+        return wasMasked ? (string)value : _inner.GetString(_columns[ordinal].Ordinal);
     }
 
     /// <inheritdoc />
@@ -170,8 +170,8 @@ public sealed class MaskingDbDataReader : DbDataReader
     /// <inheritdoc />
     public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length)
     {
-        var value = Value(ordinal, out var masked);
-        if (!masked)
+        var value = Value(ordinal, out var wasMasked);
+        if (!wasMasked)
         {
             return _inner.GetChars(_columns[ordinal].Ordinal, dataOffset, buffer, bufferOffset, length);
         }
@@ -253,7 +253,7 @@ public sealed class MaskingDbDataReader : DbDataReader
 
         _closed = true;
         _inner.Close();
-        _prepared.Dispose();
+        _preparedCommand.Dispose();
     }
 
     /// <inheritdoc />
@@ -271,31 +271,31 @@ public sealed class MaskingDbDataReader : DbDataReader
     /// <summary>Moves to the next row and forgets the last row's masked values.</summary>
     private bool Advance(bool hasRow)
     {
-        Array.Clear(_row);
+        Array.Clear(_rowValues);
         Array.Clear(_rowMasked);
         Array.Clear(_rowLoaded);
         return hasRow;
     }
 
     /// <summary>The current row's value for a column, masked by plan (computed once per row).</summary>
-    private object Value(int ordinal, out bool masked)
+    private object Value(int ordinal, out bool wasMasked)
     {
         var column = Column(ordinal);
         if (!_rowLoaded[ordinal])
         {
-            _row[ordinal] = _masker.Mask(_plans[ordinal], _inner.GetValue(column.Ordinal), out _rowMasked[ordinal]);
+            _rowValues[ordinal] = _masker.Mask(_columnMaskings[ordinal], _inner.GetValue(column.Ordinal), out _rowMasked[ordinal]);
             _rowLoaded[ordinal] = true;
         }
 
-        masked = _rowMasked[ordinal];
-        return _row[ordinal]!;
+        wasMasked = _rowMasked[ordinal];
+        return _rowValues[ordinal]!;
     }
 
     /// <summary>Reads a value with a typed getter, which only works on values that weren't replaced by a token.</summary>
     private T Typed<T>(int ordinal, Func<int, T> read)
     {
-        Value(ordinal, out var masked);
-        return masked
+        Value(ordinal, out var wasMasked);
+        return wasMasked
             ? throw new InvalidCastException($"Column {GetName(ordinal)} holds a Masque token here; read it as text.")
             : read(_columns[ordinal].Ordinal);
     }
@@ -306,6 +306,6 @@ public sealed class MaskingDbDataReader : DbDataReader
     private ColumnMasking Plan(int ordinal)
     {
         Column(ordinal);
-        return _plans[ordinal];
+        return _columnMaskings[ordinal];
     }
 }

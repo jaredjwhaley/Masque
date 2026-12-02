@@ -32,12 +32,12 @@ internal sealed class MasqueEfSessions(MasqueGate gate, IReadOnlyCollection<Sens
     /// <param name="connection">The raw connection.</param>
     /// <returns>Its session.</returns>
     public MasqueSession For(DbConnection connection) =>
-        _sessions.GetValue(connection, raw =>
+        _sessions.GetValue(connection, rawConnection =>
         {
-            var session = Gate.Attach(raw);
-            if (raw.State == ConnectionState.Open)
+            var session = Gate.Attach(rawConnection);
+            if (rawConnection.State == ConnectionState.Open)
             {
-                session.Dialect.Secure(raw, () => session.WritesAllowed);
+                session.Dialect.Secure(rawConnection, () => session.WritesAllowed);
             }
 
             return session;

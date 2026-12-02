@@ -68,16 +68,16 @@ public sealed class ColumnClassifier
             AddIfPresent(votes, values.Count > 0 ? detector.CheckValues(values) : null);
         }
 
-        var strong = votes.Where(v => v.Strength == VoteStrength.Strong).ToList();
-        var pool = strong.Count > 0 ? strong : votes;
+        var strongVotes = votes.Where(v => v.Strength == VoteStrength.Strong).ToList();
+        var candidateVotes = strongVotes.Count > 0 ? strongVotes : votes;
 
-        if (pool.Count == 0)
+        if (candidateVotes.Count == 0)
         {
             return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text");
         }
 
-        var winner = pool.OrderBy(v => Rank(v.Category)).First();
-        return new ColumnPlan(index, header, winner.Category, winner.Reason);
+        var winningVote = candidateVotes.OrderBy(v => Rank(v.Category)).First();
+        return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason);
     }
 
     /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money or Code.</summary>

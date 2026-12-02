@@ -10,8 +10,8 @@ public sealed record FileStamp(long Length, DateTime LastWriteTimeUtc)
     /// <returns>Its stamp.</returns>
     public static FileStamp Of(string path)
     {
-        var info = new FileInfo(path);
-        return new FileStamp(info.Length, info.LastWriteTimeUtc);
+        var fileInfo = new FileInfo(path);
+        return new FileStamp(fileInfo.Length, fileInfo.LastWriteTimeUtc);
     }
 }
 
@@ -24,17 +24,17 @@ public static class FileReplacer
 {
     /// <summary>Writes new content over a file, unless the file changed since it was read.</summary>
     /// <param name="path">The file to replace.</param>
-    /// <param name="loaded">The file's stamp when it was read.</param>
+    /// <param name="loadedStamp">The file's stamp when it was read.</param>
     /// <param name="write">Writes the complete new content to the stream it is given.</param>
     /// <returns>The path of the backup holding the previous version.</returns>
     /// <exception cref="TableFileException">The file changed on disk since it was read; nothing is written.</exception>
-    public static string Replace(string path, FileStamp loaded, Action<Stream> write)
+    public static string Replace(string path, FileStamp loadedStamp, Action<Stream> write)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(loaded);
+        ArgumentNullException.ThrowIfNull(loadedStamp);
         ArgumentNullException.ThrowIfNull(write);
 
-        MasqueFileNames.EnsureUnchanged(path, loaded);
+        MasqueFileNames.EnsureUnchanged(path, loadedStamp);
 
         var temporary = MasqueFileNames.TemporaryFor(path);
         try
@@ -45,7 +45,7 @@ public static class FileReplacer
             File.Replace(temporary, path, backup);
             return backup;
         }
-        catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException))
+        catch (IOException exception) when (exception is not (FileNotFoundException or DirectoryNotFoundException))
         {
             // Most often the file is open in Excel, which locks it. The library's message is dropped: it adds nothing.
             throw new TableFileException(

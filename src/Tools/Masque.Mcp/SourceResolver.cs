@@ -146,8 +146,8 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
     {
         var stem = Path.GetFileNameWithoutExtension(workbook.Path);
         var sheets = workbook.Tables;
-        return sheets.Select((sheet, i) => new LoadedTable(
-            workbook, i, sheet with { Name = sheets.Count == 1 ? stem : $"{stem}_{sheet.Name}" }));
+        return sheets.Select((sheet, tableIndex) => new LoadedTable(
+            workbook, tableIndex, sheet with { Name = sheets.Count == 1 ? stem : $"{stem}_{sheet.Name}" }));
     }
 
     /// <summary>Checks every table has a real header row (before names are made SQL-safe), then loads them.</summary>
@@ -178,7 +178,7 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
             connection.Open();
             return new OpenedSource(name, connection);
         }
-        catch (Exception ex) when (ex is SqlException or InvalidOperationException or ArgumentException)
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or ArgumentException)
         {
             connection.Dispose();
             throw new SourceException($"Could not connect to {name}. Check the source's connection string in sources.json.");

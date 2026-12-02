@@ -17,13 +17,13 @@ public sealed class ExcelFile : ITableFile
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss"];
 
     private readonly IReadOnlyList<SheetTable> _sheets;
-    private readonly FileStamp _stamp;
+    private readonly FileStamp _fileStamp;
 
-    private ExcelFile(string path, IReadOnlyList<SheetTable> sheets, FileStamp stamp)
+    private ExcelFile(string path, IReadOnlyList<SheetTable> sheets, FileStamp fileStamp)
     {
         Path = path;
         _sheets = sheets;
-        _stamp = stamp;
+        _fileStamp = fileStamp;
     }
 
     /// <inheritdoc />
@@ -41,15 +41,15 @@ public sealed class ExcelFile : ITableFile
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         // Stamped before reading, so a change made while reading is caught at save time.
-        var stamp = FileStamp.Of(path);
-        return new ExcelFile(path, ExcelWorkbook.ReadSheets(path), stamp);
+        var fileStamp = FileStamp.Of(path);
+        return new ExcelFile(path, ExcelWorkbook.ReadSheets(path), fileStamp);
     }
 
     /// <inheritdoc />
     public string Save(IReadOnlyList<TableChanges> changes)
     {
         var content = Build(changes);
-        return FileReplacer.Replace(Path, _stamp, stream => stream.Write(content));
+        return FileReplacer.Replace(Path, _fileStamp, stream => stream.Write(content));
     }
 
     /// <inheritdoc />
@@ -58,7 +58,7 @@ public sealed class ExcelFile : ITableFile
         ArgumentException.ThrowIfNullOrWhiteSpace(copyPath);
 
         var content = Build(changes);
-        return FileCopyWriter.Write(Path, _stamp, copyPath, stream => stream.Write(content));
+        return FileCopyWriter.Write(Path, _fileStamp, copyPath, stream => stream.Write(content));
     }
 
     /// <summary>
@@ -90,12 +90,12 @@ public sealed class ExcelFile : ITableFile
 
         // The changes were worked out from the file as it was read, so they apply only to that file. (The writers check
         // again just before writing.)
-        MasqueFileNames.EnsureUnchanged(Path, _stamp);
+        MasqueFileNames.EnsureUnchanged(Path, _fileStamp);
         var content = File.ReadAllBytes(Path);
         RefuseWhatTheLibraryMightDrop(name, content);
 
         byte[] saved;
-        var plans = new List<TablePlan>(changes.Count);
+        var tablePlans = new List<TablePlan>(changes.Count);
         using (var workbook = OpenWorkbook(name, content))
         {
             // ClosedXML reads the workbook to check for formulas and see which columns hold dates; it writes only when
@@ -108,7 +108,7 @@ public sealed class ExcelFile : ITableFile
 
             for (var i = 0; i < changes.Count; i++)
             {
-                plans.Add(Plan(name, sheets[i], _sheets[i].Layout, changes[i]));
+                tablePlans.Add(Plan(name, sheets[i], _sheets[i].Layout, changes[i]));
             }
 
             if (changes.Any(change => change.DeletedRows.Count > 0 || change.InsertedRows.Count > 0))
@@ -116,7 +116,7 @@ public sealed class ExcelFile : ITableFile
                 NumberPrecisionCheck.RefuseNumbersTheLibraryWouldRound(name, content);
                 for (var i = 0; i < changes.Count; i++)
                 {
-                    ApplyWithLibrary(sheets[i], _sheets[i], changes[i], plans[i]);
+                    ApplyWithLibrary(sheets[i], _sheets[i], changes[i], tablePlans[i]);
                 }
 
                 using var stream = new MemoryStream();
@@ -125,11 +125,11 @@ public sealed class ExcelFile : ITableFile
             }
             else
             {
-                saved = XlsxCellWriter.Write(name, content, [.. plans.SelectMany(plan => plan.Updates)]);
+                saved = XlsxCellWriter.Write(name, content, [.. tablePlans.SelectMany(tablePlan => tablePlan.Updates)]);
             }
         }
 
-        ReadBackCheck.Verify(name, saved, [.. _sheets.Select((sheet, i) => Expected(sheet.Table, changes[i], plans[i]))]);
+        ReadBackCheck.Verify(name, saved, [.. _sheets.Select((sheet, i) => Expected(sheet.Table, changes[i], tablePlans[i]))]);
         return saved;
     }
 
@@ -185,7 +185,7 @@ public sealed class ExcelFile : ITableFile
     /// Applies a change through ClosedXML, for changes that add or delete rows: sets updated cells, adds inserted rows
     /// below the table, then removes deleted rows from the bottom up.
     /// </summary>
-    private static void ApplyWithLibrary(IXLWorksheet sheet, SheetTable table, TableChanges change, TablePlan plan)
+    private static void ApplyWithLibrary(IXLWorksheet sheet, SheetTable table, TableChanges change, TablePlan tablePlan)
     {
         if (change.IsEmpty)
         {
@@ -195,19 +195,19 @@ public sealed class ExcelFile : ITableFile
         var layout = table.Layout;
         var lastColumn = layout.FirstColumn + table.Table.Headers.Count - 1;
 
-        foreach (var update in plan.Updates)
+        foreach (var update in tablePlan.Updates)
         {
             SetValue(sheet.Cell(update.Row, update.Column), update.Value);
         }
 
-        if (plan.Inserted.Count > 0)
+        if (tablePlan.Inserted.Count > 0)
         {
             // New rows go right below the table, shifting only the table's columns, so content beside it stays put.
             var last = layout.DataRows.Count > 0 ? layout.DataRows[^1] : layout.HeaderRow;
-            sheet.Range(last, layout.FirstColumn, last, lastColumn).InsertRowsBelow(plan.Inserted.Count);
-            for (var i = 0; i < plan.Inserted.Count; i++)
+            sheet.Range(last, layout.FirstColumn, last, lastColumn).InsertRowsBelow(tablePlan.Inserted.Count);
+            for (var i = 0; i < tablePlan.Inserted.Count; i++)
             {
-                var values = plan.Inserted[i];
+                var values = tablePlan.Inserted[i];
                 for (var column = 0; column < values.Count; column++)
                 {
                     SetValue(sheet.Cell(last + 1 + i, layout.FirstColumn + column), values[column]);
@@ -250,18 +250,18 @@ public sealed class ExcelFile : ITableFile
     /// A table as it should read once the change is saved: updated cells as written, deleted rows gone, inserted rows
     /// added, and (as the reader does) rows left with no value at all skipped.
     /// </summary>
-    private static TableData Expected(TableData table, TableChanges change, TablePlan plan)
+    private static TableData Expected(TableData table, TableChanges change, TablePlan tablePlan)
     {
         var width = table.Headers.Count;
         var rows = table.Rows.Select(row => Padded(row, width)).ToList();
         for (var i = 0; i < change.Updates.Count; i++)
         {
             var update = change.Updates[i];
-            rows[update.Row][update.Column] = CellText.From(plan.Updates[i].Value);
+            rows[update.Row][update.Column] = CellText.From(tablePlan.Updates[i].Value);
         }
 
         var deleted = change.DeletedRows.ToHashSet();
-        var inserted = plan.Inserted.Select(values => Padded([.. values.Select(CellText.From)], width));
+        var inserted = tablePlan.Inserted.Select(values => Padded([.. values.Select(CellText.From)], width));
         var expected = rows.Where((_, i) => !deleted.Contains(i))
             .Concat(inserted)
             .Where(row => row.Any(cell => !string.IsNullOrWhiteSpace(cell)))
@@ -321,7 +321,7 @@ public sealed class ExcelFile : ITableFile
 
         if (hasCharts || hasPivotTables)
         {
-            var what = (hasCharts, hasPivotTables) switch
+            var unsupportedFeatures = (hasCharts, hasPivotTables) switch
             {
                 (true, true) => "charts and pivot tables",
                 (true, false) => "charts",
@@ -329,7 +329,7 @@ public sealed class ExcelFile : ITableFile
             };
 
             throw new TableFileException(
-                $"{name} has {what}, which Masque's Excel library might not keep when saving. Nothing was saved; make this change in Excel, or keep the data in a workbook without them.");
+                $"{name} has {unsupportedFeatures}, which Masque's Excel library might not keep when saving. Nothing was saved; make this change in Excel, or keep the data in a workbook without them.");
         }
     }
 
@@ -340,10 +340,10 @@ public sealed class ExcelFile : ITableFile
         {
             return new XLWorkbook(new MemoryStream(content, writable: false));
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The library's messages can quote cell text, so only the exception type is kept.
-            throw new TableFileException($"Could not open {name} to save changes ({ex.GetType().Name}). Nothing was saved.");
+            throw new TableFileException($"Could not open {name} to save changes ({exception.GetType().Name}). Nothing was saved.");
         }
     }
 }

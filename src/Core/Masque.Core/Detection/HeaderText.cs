@@ -10,11 +10,11 @@ internal static partial class HeaderText
     public static string Normalize(string header)
     {
         var builder = new StringBuilder(header.Length);
-        foreach (var c in header)
+        foreach (var character in header)
         {
-            if (char.IsLetterOrDigit(c))
+            if (char.IsLetterOrDigit(character))
             {
-                builder.Append(char.ToLowerInvariant(c));
+                builder.Append(char.ToLowerInvariant(character));
             }
         }
 

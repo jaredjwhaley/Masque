@@ -123,12 +123,12 @@ public sealed class MasqueEfCoreTests
     {
         using var harness = new EfHarness();
         await using var context = harness.Context(harness.Gate(Writer));
-        var cancel = TestContext.Current.CancellationToken;
-        var alice = await context.People.AsNoTracking().SingleAsync(p => p.Id == 1, cancel);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var alice = await context.People.AsNoTracking().SingleAsync(p => p.Id == 1, cancellationToken);
         alice.Visits = 4;
 
         context.Update(alice);
-        await context.SaveChangesAsync(cancel);
+        await context.SaveChangesAsync(cancellationToken);
 
         harness.RawScalar("SELECT Visits FROM People WHERE Id = 1").ShouldBe(4L);
         harness.RawScalar("SELECT Ssn FROM People WHERE Id = 1").ShouldBe(AliceSsn);
@@ -214,11 +214,11 @@ public sealed class MasqueEfCoreTests
     {
         using var harness = new EfHarness();
         await using var context = harness.Context(harness.Gate(Writer));
-        var cancel = TestContext.Current.CancellationToken;
+        var cancellationToken = TestContext.Current.CancellationToken;
 
         context.People.Add(new Person { Id = 3, FullName = "Carol Test", Ssn = "900-33-3333", Email = "carol@example.test", Visits = 1 });
-        context.People.Remove(await context.People.SingleAsync(p => p.Id == 2, cancel));
-        await context.SaveChangesAsync(cancel);
+        context.People.Remove(await context.People.SingleAsync(p => p.Id == 2, cancellationToken));
+        await context.SaveChangesAsync(cancellationToken);
 
         harness.RawScalar("SELECT Ssn FROM People WHERE Id = 3").ShouldBe("900-33-3333");
         harness.RawScalar("SELECT COUNT(*) FROM People WHERE Id = 2").ShouldBe(0L);
@@ -246,12 +246,12 @@ public sealed class MasqueEfCoreTests
     {
         using var harness = new EfHarness();
         await using var context = harness.Context(harness.Gate(Writer));
-        var cancel = TestContext.Current.CancellationToken;
+        var cancellationToken = TestContext.Current.CancellationToken;
 
         context.People.Where(p => p.Id == 1).ExecuteUpdate(s => s.SetProperty(p => p.Ssn, "900-99-9999")).ShouldBe(1);
         harness.RawScalar("SELECT Ssn FROM People WHERE Id = 1").ShouldBe("900-99-9999");
 
-        var bobToken = (await context.People.AsNoTracking().SingleAsync(p => p.Id == 2, cancel)).Ssn!;
+        var bobToken = (await context.People.AsNoTracking().SingleAsync(p => p.Id == 2, cancellationToken)).Ssn!;
         context.People.Where(p => p.Id == 1).ExecuteUpdate(s => s.SetProperty(p => p.Ssn, bobToken)).ShouldBe(1);
         harness.RawScalar("SELECT Ssn FROM People WHERE Id = 1").ShouldBe("900-22-2222");
     }
@@ -295,11 +295,11 @@ public sealed class MasqueEfCoreTests
     {
         using var harness = new EfHarness();
         await using var context = harness.Context(harness.Gate(Writer));
-        var cancel = TestContext.Current.CancellationToken;
-        var member = await context.Members.SingleAsync(cancel);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var member = await context.Members.SingleAsync(cancellationToken);
 
         member.Visits = 5;
-        await context.SaveChangesAsync(cancel);
+        await context.SaveChangesAsync(cancellationToken);
 
         harness.RawScalar("SELECT Visits FROM Members WHERE Ssn = '900-11-1111'").ShouldBe(5L);
     }

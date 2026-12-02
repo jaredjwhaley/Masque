@@ -27,9 +27,9 @@ public interface ITokenRule
     /// <summary>
     /// Puts a raw value in canonical form so spelling variants (dashes, case, spacing) share one token.
     /// </summary>
-    /// <param name="raw">The value as it appeared in the input. Never null.</param>
+    /// <param name="rawValue">The value as it appeared in the input. Never null.</param>
     /// <returns>The canonical value, used as the vault key.</returns>
-    string Normalize(string raw);
+    string Normalize(string rawValue);
 
     /// <summary>Creates a candidate token. The tokenizer rejects candidates that collide and asks again.</summary>
     /// <param name="normalized">The value after <see cref="Normalize"/>.</param>

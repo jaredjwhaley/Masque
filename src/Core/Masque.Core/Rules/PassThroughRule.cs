@@ -11,7 +11,7 @@ public sealed class PassThroughRule(SensitiveDataType category) : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.PassThrough;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => raw;
+    public string Normalize(string rawValue) => rawValue;
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt) => normalized;

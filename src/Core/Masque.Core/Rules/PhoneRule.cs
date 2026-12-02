@@ -13,7 +13,7 @@ public sealed class PhoneRule : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => TokenText.KeepDigits(raw);
+    public string Normalize(string rawValue) => TokenText.KeepDigits(rawValue);
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt) =>

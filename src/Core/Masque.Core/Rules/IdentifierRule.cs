@@ -15,20 +15,20 @@ public sealed class IdentifierRule : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => raw.Trim();
+    public string Normalize(string rawValue) => rawValue.Trim();
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt)
     {
         var builder = new StringBuilder(normalized.Length);
-        foreach (var c in normalized)
+        foreach (var character in normalized)
         {
-            builder.Append(c switch
+            builder.Append(character switch
             {
-                _ when char.IsAsciiDigit(c) => (char)('0' + random.Next(10)),
-                _ when char.IsAsciiLetterUpper(c) => (char)('A' + random.Next(26)),
-                _ when char.IsAsciiLetterLower(c) => (char)('a' + random.Next(26)),
-                _ => c,
+                _ when char.IsAsciiDigit(character) => (char)('0' + random.Next(10)),
+                _ when char.IsAsciiLetterUpper(character) => (char)('A' + random.Next(26)),
+                _ when char.IsAsciiLetterLower(character) => (char)('a' + random.Next(26)),
+                _ => character,
             });
         }
 

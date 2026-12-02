@@ -133,10 +133,10 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
         {
             command.ExecuteNonQuery();
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintError)
+        catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteConstraintError)
         {
             // The table's two unique keys enforce the vault contract: one token per value, one value per token.
-            throw new InvalidOperationException($"This {category} value already has a token, or the token is already assigned.", ex);
+            throw new InvalidOperationException($"This {category} value already has a token, or the token is already assigned.", exception);
         }
     }
 
@@ -300,11 +300,11 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
             {
                 return keyProtector.Unprotect(wrapped);
             }
-            catch (CryptographicException ex)
+            catch (CryptographicException exception)
             {
                 throw new VaultAccessException(
                     "This vault's key can't be unlocked by the current user. It was made by another user account or on another computer, or it is damaged.",
-                    ex);
+                    exception);
             }
         }
         finally

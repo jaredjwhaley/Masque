@@ -98,10 +98,10 @@ public static class SqliteSources
             command.ExecuteScalar();
             return connection;
         }
-        catch (SqliteException ex)
+        catch (SqliteException exception)
         {
             connection.Dispose();
-            throw new QueryFailedException($"Could not open {Path.GetFileName(path)} as a SQLite database (error {ex.SqliteErrorCode}).");
+            throw new QueryFailedException($"Could not open {Path.GetFileName(path)} as a SQLite database (error {exception.SqliteErrorCode}).");
         }
     }
 }

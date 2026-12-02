@@ -9,7 +9,7 @@ internal sealed class ScriptedRule(SensitiveDataType category, params string[] t
 
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
-    public string Normalize(string raw) => raw.Trim();
+    public string Normalize(string rawValue) => rawValue.Trim();
 
     public string CreateToken(string normalized, IRandomSource random, int attempt) =>
         tokens[Math.Min(_next++, tokens.Length - 1)];

@@ -148,10 +148,10 @@ public sealed class MasqueGate : IDisposable
     /// <exception cref="ReviewRequiredException">The table's config still needs a person's review.</exception>
     internal IReadOnlyDictionary<string, SensitiveDataType> ProtectedColumns(MasqueSession session, TableReference table, AccessGrant grant)
     {
-        var pending = new List<TableConfig>();
-        var masked = new Dictionary<string, SensitiveDataType>(StringComparer.OrdinalIgnoreCase);
-        AddMaskedColumns(masked, table, session, grant, pending);
-        return pending.Count > 0 ? throw new ReviewRequiredException(pending) : masked;
+        var pendingConfigs = new List<TableConfig>();
+        var maskedColumns = new Dictionary<string, SensitiveDataType>(StringComparer.OrdinalIgnoreCase);
+        AddMaskedColumns(maskedColumns, table, session, grant, pendingConfigs);
+        return pendingConfigs.Count > 0 ? throw new ReviewRequiredException(pendingConfigs) : maskedColumns;
     }
 
     /// <summary>
@@ -177,9 +177,9 @@ public sealed class MasqueGate : IDisposable
         {
             return connection.Session.ListedTables().Select(table => _reviewer.Load(connection.Session, table)).ToList();
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw connection.Session.Dialect.Describe(ex);
+            throw connection.Session.Dialect.Describe(exception);
         }
     }
 
@@ -195,7 +195,7 @@ public sealed class MasqueGate : IDisposable
     /// Checks a statement and readies the raw command to run it: refuses what the caller may not do, loads reviewed
     /// configs for its tables, and swaps tokens the caller filters on or writes for parameters holding the real values.
     /// </summary>
-    /// <param name="inner">The raw command; its text and parameters are changed until the result is disposed.</param>
+    /// <param name="innerCommand">The raw command; its text and parameters are changed until the result is disposed.</param>
     /// <param name="commandText">The SQL the caller sent.</param>
     /// <param name="commandType">The caller's command type; only text is supported.</param>
     /// <param name="session">The connection's session.</param>
@@ -203,7 +203,7 @@ public sealed class MasqueGate : IDisposable
     /// <returns>The prepared command.</returns>
     /// <exception cref="QueryRejectedException">The statement isn't allowed.</exception>
     /// <exception cref="ReviewRequiredException">A table's config still needs a person's review.</exception>
-    internal PreparedCommand Prepare(DbCommand inner, string? commandText, CommandType commandType, MasqueSession session, AccessGrant grant)
+    internal PreparedCommand Prepare(DbCommand innerCommand, string? commandText, CommandType commandType, MasqueSession session, AccessGrant grant)
     {
         if (commandType != CommandType.Text)
         {
@@ -218,46 +218,46 @@ public sealed class MasqueGate : IDisposable
                 $"This caller may not write: the Masque policy doesn't allow {statement.Kind.ToString().ToUpperInvariant()} statements for them.");
         }
 
-        var masked = MaskedColumns(statement, session, grant);
-        var review = statement.Review(masked);
+        var maskedColumns = MaskedColumns(statement, session, grant);
+        var statementReview = statement.Review(maskedColumns);
 
-        var added = new List<DbParameter>();
+        var addedParameters = new List<DbParameter>();
         try
         {
-            var edits = TokenFilterEdits(inner, commandText!, review, added);
-            edits.AddRange(WrittenValueEdits(inner, review, added));
-            inner.CommandText = ApplyEdits(commandText!, edits);
+            var textEdits = TokenFilterEdits(innerCommand, commandText!, statementReview, addedParameters);
+            textEdits.AddRange(WrittenValueEdits(innerCommand, statementReview, addedParameters));
+            innerCommand.CommandText = ApplyEdits(commandText!, textEdits);
         }
         catch
         {
             // A refusal part-way leaves no real value behind on the caller's command.
-            foreach (var parameter in added)
+            foreach (var parameter in addedParameters)
             {
-                inner.Parameters.Remove(parameter);
+                innerCommand.Parameters.Remove(parameter);
             }
 
             throw;
         }
 
-        return new PreparedCommand(inner, commandText!, added, session, grant, statement, review);
+        return new PreparedCommand(innerCommand, commandText!, addedParameters, session, grant, statement, statementReview);
     }
 
     /// <summary>Wraps a raw reader so its values are masked by plan.</summary>
     /// <param name="reader">The raw reader.</param>
-    /// <param name="prepared">The command that produced it; disposed with the reader.</param>
+    /// <param name="preparedCommand">The command that produced it; disposed with the reader.</param>
     /// <returns>The masking reader.</returns>
-    internal MaskingDbDataReader WrapReader(DbDataReader reader, PreparedCommand prepared)
+    internal MaskingDbDataReader WrapReader(DbDataReader reader, PreparedCommand preparedCommand)
     {
         try
         {
-            var columns = prepared.Session.Dialect.ReadColumns(reader);
-            var plans = _planner.Plan(columns, prepared.Session, prepared.Grant, prepared.Review);
-            return new MaskingDbDataReader(reader, columns, plans, _masker, prepared);
+            var columns = preparedCommand.Session.Dialect.ReadColumns(reader);
+            var plans = _planner.Plan(columns, preparedCommand.Session, preparedCommand.Grant, preparedCommand.Review);
+            return new MaskingDbDataReader(reader, columns, plans, _masker, preparedCommand);
         }
         catch
         {
             reader.Dispose();
-            prepared.Dispose();
+            preparedCommand.Dispose();
             throw;
         }
     }
@@ -268,38 +268,38 @@ public sealed class MasqueGate : IDisposable
     /// <summary>Collects the columns masked for this caller across the statement's tables, by column name.</summary>
     private Dictionary<string, SensitiveDataType> MaskedColumns(SqlStatement statement, MasqueSession session, AccessGrant grant)
     {
-        var pending = new List<TableConfig>();
-        var masked = new Dictionary<string, SensitiveDataType>(StringComparer.OrdinalIgnoreCase);
+        var pendingConfigs = new List<TableConfig>();
+        var maskedColumns = new Dictionary<string, SensitiveDataType>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var named in statement.Tables)
         {
-            AddMaskedColumns(masked, named, session, grant, pending);
+            AddMaskedColumns(maskedColumns, named, session, grant, pendingConfigs);
         }
 
-        return pending.Count > 0 ? throw new ReviewRequiredException(pending) : masked;
+        return pendingConfigs.Count > 0 ? throw new ReviewRequiredException(pendingConfigs) : maskedColumns;
     }
 
     /// <summary>
-    /// Adds one table's masked columns to <paramref name="masked"/>, or the table's config to
-    /// <paramref name="pending"/> when it still needs review.
+    /// Adds one table's masked columns to <paramref name="maskedColumns"/>, or the table's config to
+    /// <paramref name="pendingConfigs"/> when it still needs review.
     /// </summary>
     private void AddMaskedColumns(
-        Dictionary<string, SensitiveDataType> masked, TableReference named, MasqueSession session, AccessGrant grant, List<TableConfig> pending)
+        Dictionary<string, SensitiveDataType> maskedColumns, TableReference named, MasqueSession session, AccessGrant grant, List<TableConfig> pendingConfigs)
     {
         var table = session.FindListed(named) ?? throw new QueryRejectedException(
             $"{named.Qualified} isn't a table Masque can read: the database doesn't list it as a user table or view.");
 
-        var config = _reviewer.Reviewed(session, table, pending);
+        var config = _reviewer.Reviewed(session, table, pendingConfigs);
         if (config is null)
         {
             return;
         }
 
-        foreach (var rule in config.Columns.Where(r => r.Category.IsSensitive() && !grant.Shows(r.Category)))
+        foreach (var rule in config.Columns.Where(columnRule => columnRule.Category.IsSensitive() && !grant.Shows(columnRule.Category)))
         {
             // The same column name with different types in two tables: free text covers either, and tokens of
             // either type can't be resolved by mistake.
-            masked[rule.Header] = masked.TryGetValue(rule.Header, out var existing) && existing != rule.Category
+            maskedColumns[rule.Header] = maskedColumns.TryGetValue(rule.Header, out var existing) && existing != rule.Category
                 ? SensitiveDataType.FreeText
                 : rule.Category;
         }
@@ -312,25 +312,25 @@ public sealed class MasqueGate : IDisposable
     /// <c>col NOT IN (@a, @b)</c>, and an IN-list item becomes <c>@a, @b</c>. Literals that aren't tokens stay as
     /// written.
     /// </summary>
-    private List<TextEdit> TokenFilterEdits(DbCommand inner, string text, StatementReview review, List<DbParameter> added)
+    private List<TextEdit> TokenFilterEdits(DbCommand innerCommand, string text, StatementReview statementReview, List<DbParameter> addedParameters)
     {
-        var edits = new List<TextEdit>();
-        foreach (var filter in review.TokenFilters)
+        var textEdits = new List<TextEdit>();
+        foreach (var filter in statementReview.TokenFilters)
         {
-            var candidate = filter.Kind == TokenFilterKind.Literal ? filter.Text : ParameterText(inner, filter.Text);
+            var candidate = filter.Kind == TokenFilterKind.Literal ? filter.Text : ParameterText(innerCommand, filter.Text);
             if (candidate is null || !_masker.TryResolve(filter.Type, candidate, out var values))
             {
                 continue;
             }
 
-            var list = string.Join(", ", values.Select(value => AddMasqueParameter(inner, value, added)));
-            edits.Add(filter.Comparison is { } comparison
+            var valueList = string.Join(", ", values.Select(value => AddMasqueParameter(innerCommand, value, addedParameters)));
+            textEdits.Add(filter.Comparison is { } comparison
                 ? new TextEdit(comparison.Start, comparison.Length,
-                    $"{text.AsSpan(comparison.ColumnStart, comparison.ColumnLength)} {(comparison.Negated ? "NOT IN" : "IN")} ({list})")
-                : new TextEdit(filter.Start, filter.Length, list));
+                    $"{text.AsSpan(comparison.ColumnStart, comparison.ColumnLength)} {(comparison.Negated ? "NOT IN" : "IN")} ({valueList})")
+                : new TextEdit(filter.Start, filter.Length, valueList));
         }
 
-        return edits;
+        return textEdits;
     }
 
     /// <summary>
@@ -345,9 +345,9 @@ public sealed class MasqueGate : IDisposable
     /// <exception cref="QueryRejectedException">The value is a token, written outside a masked column of its own type.</exception>
     internal string? ResolveWrittenValue(SensitiveDataType? maskedType, string value)
     {
-        if (maskedType is { } type && _masker.TryResolveForWrite(type, value, out var real))
+        if (maskedType is { } type && _masker.TryResolveForWrite(type, value, out var realValue))
         {
-            return real;
+            return realValue;
         }
 
         if (!_masker.IsToken(value))
@@ -376,27 +376,27 @@ public sealed class MasqueGate : IDisposable
 
     /// <summary>Swaps each written token, as <see cref="ResolveWrittenValue"/> decides, for a parameter holding its real value.</summary>
     /// <exception cref="QueryRejectedException">A token is written outside a masked column of its own type.</exception>
-    private List<TextEdit> WrittenValueEdits(DbCommand inner, StatementReview review, List<DbParameter> added)
+    private List<TextEdit> WrittenValueEdits(DbCommand innerCommand, StatementReview statementReview, List<DbParameter> addedParameters)
     {
-        var edits = new List<TextEdit>();
-        foreach (var written in review.WrittenValues)
+        var textEdits = new List<TextEdit>();
+        foreach (var written in statementReview.WrittenValues)
         {
-            var candidate = written.Kind == TokenFilterKind.Literal ? written.Text : ParameterText(inner, written.Text);
+            var candidate = written.Kind == TokenFilterKind.Literal ? written.Text : ParameterText(innerCommand, written.Text);
             if (candidate is not null && ResolveWrittenValue(written.Type, candidate) is { } value)
             {
-                edits.Add(new TextEdit(written.Start, written.Length, AddMasqueParameter(inner, value, added)));
+                textEdits.Add(new TextEdit(written.Start, written.Length, AddMasqueParameter(innerCommand, value, addedParameters)));
             }
         }
 
-        return edits;
+        return textEdits;
     }
 
     /// <summary>Applies non-overlapping edits back to front, so each one's position in the original text still holds.</summary>
-    private static string ApplyEdits(string text, IEnumerable<TextEdit> edits)
+    private static string ApplyEdits(string text, IEnumerable<TextEdit> textEdits)
     {
-        foreach (var edit in edits.OrderByDescending(e => e.Start))
+        foreach (var textEdit in textEdits.OrderByDescending(e => e.Start))
         {
-            text = string.Concat(text.AsSpan(0, edit.Start), edit.Replacement, text.AsSpan(edit.Start + edit.Length));
+            text = string.Concat(text.AsSpan(0, textEdit.Start), textEdit.Replacement, text.AsSpan(textEdit.Start + textEdit.Length));
         }
 
         return text;
@@ -407,17 +407,17 @@ public sealed class MasqueGate : IDisposable
     /// isn't a string (only strings can be tokens). Providers differ on whether a stored name keeps its prefix
     /// (<c>@</c>, <c>:</c>, <c>$</c>), so both forms are tried.
     /// </summary>
-    private static string? ParameterText(DbCommand inner, string nameInSql)
+    private static string? ParameterText(DbCommand innerCommand, string nameInSql)
     {
         var bare = nameInSql[1..];
         string[] candidates = [nameInSql, bare, $"@{bare}", $":{bare}", $"${bare}"];
 
         foreach (var name in candidates)
         {
-            var index = inner.Parameters.IndexOf(name);
+            var index = innerCommand.Parameters.IndexOf(name);
             if (index >= 0)
             {
-                return inner.Parameters[index].Value as string;
+                return innerCommand.Parameters[index].Value as string;
             }
         }
 
@@ -426,20 +426,20 @@ public sealed class MasqueGate : IDisposable
 
     /// <summary>Adds one string parameter holding a real value for a token, and returns its name.</summary>
     /// <exception cref="QueryRejectedException">The caller already uses Masque's reserved parameter name.</exception>
-    private static string AddMasqueParameter(DbCommand inner, string value, List<DbParameter> added)
+    private static string AddMasqueParameter(DbCommand innerCommand, string value, List<DbParameter> addedParameters)
     {
-        var name = $"@masque_value_{added.Count}";
-        if (inner.Parameters.Contains(name) || inner.Parameters.Contains(name[1..]))
+        var name = $"@masque_value_{addedParameters.Count}";
+        if (innerCommand.Parameters.Contains(name) || innerCommand.Parameters.Contains(name[1..]))
         {
             throw new QueryRejectedException("Parameter names starting with masque_value_ are reserved for Masque.");
         }
 
-        var parameter = inner.CreateParameter();
+        var parameter = innerCommand.CreateParameter();
         parameter.ParameterName = name;
         parameter.DbType = DbType.String;
         parameter.Value = value;
-        inner.Parameters.Add(parameter);
-        added.Add(parameter);
+        innerCommand.Parameters.Add(parameter);
+        addedParameters.Add(parameter);
         return name;
     }
 

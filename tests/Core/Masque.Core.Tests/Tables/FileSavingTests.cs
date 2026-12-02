@@ -98,10 +98,10 @@ public sealed class FileSavingTests : IDisposable
     [Fact]
     public void WriteCopy_SourceChangedOnDisk_IsRefused()
     {
-        var stamp = FileStamp.Of(_source);
+        var fileStamp = FileStamp.Of(_source);
         File.AppendAllText(_source, "2,Cy\n");
 
-        Should.Throw<TableFileException>(() => FileCopyWriter.Write(_source, stamp, "people-new.csv", WriteNew))
+        Should.Throw<TableFileException>(() => FileCopyWriter.Write(_source, fileStamp, "people-new.csv", WriteNew))
             .Message.ShouldContain("changed");
         File.Exists(Path.Combine(_folder, "people-new.csv")).ShouldBeFalse();
     }

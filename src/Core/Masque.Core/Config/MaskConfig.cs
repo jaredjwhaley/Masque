@@ -92,9 +92,9 @@ public sealed partial class ConfigStore(string folder)
         Directory.CreateDirectory(folder);
 
         // Write to a temp file and move it into place, so a crash never leaves half a config.
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(config, JsonOptions));
-        File.Move(temp, path, overwrite: true);
+        var temporaryPath = path + ".tmp";
+        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(config, JsonOptions));
+        File.Move(temporaryPath, path, overwrite: true);
     }
 
     [GeneratedRegex("^[A-Za-z0-9]+$")]

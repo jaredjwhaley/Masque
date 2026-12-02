@@ -47,10 +47,10 @@ public static class ExcelWorkbook
             using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             return ReadAll(stream);
         }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or FileNotFoundException or DirectoryNotFoundException
+        catch (Exception exception) when (exception is not (OutOfMemoryException or FileNotFoundException or DirectoryNotFoundException
             or UnauthorizedAccessException))
         {
-            throw Unreadable(Path.GetFileName(path), ex);
+            throw Unreadable(Path.GetFileName(path), exception);
         }
     }
 
@@ -67,9 +67,9 @@ public static class ExcelWorkbook
         {
             return ReadAll(stream);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            throw Unreadable(name, ex);
+            throw Unreadable(name, exception);
         }
     }
 
@@ -93,15 +93,15 @@ public static class ExcelWorkbook
     }
 
     /// <summary>The error for a workbook that can't be read. The library's messages can quote cell text, so only the exception type is kept.</summary>
-    private static ExcelWorkbookException Unreadable(string name, Exception ex) =>
-        new($"Could not read {name} as an Excel workbook ({ex.GetType().Name}). " +
+    private static ExcelWorkbookException Unreadable(string name, Exception exception) =>
+        new($"Could not read {name} as an Excel workbook ({exception.GetType().Name}). " +
             "Check that it is a valid, unencrypted .xlsx, .xlsm, .xlsb or .xls file.");
 
     /// <summary>Reads the current sheet, or returns null when it has no non-blank row.</summary>
     private static SheetTable? ReadSheet(IExcelDataReader reader)
     {
         List<string>? headers = null;
-        var first = 0;
+        var firstColumnIndex = 0;
         var headerRow = 0;
         var rows = new List<IReadOnlyList<string?>>();
         var rowNumbers = new List<int>();
@@ -119,15 +119,15 @@ public static class ExcelWorkbook
             if (headers is null)
             {
                 // The header runs from its first non-blank cell to its last; cells outside it have no column name.
-                first = cells.FindIndex(c => !string.IsNullOrWhiteSpace(c));
-                var width = cells.FindLastIndex(c => !string.IsNullOrWhiteSpace(c)) + 1 - first;
-                headers = cells.Skip(first).Take(width).Select(c => c?.Trim() ?? string.Empty).ToList();
+                firstColumnIndex = cells.FindIndex(cell => !string.IsNullOrWhiteSpace(cell));
+                var width = cells.FindLastIndex(cell => !string.IsNullOrWhiteSpace(cell)) + 1 - firstColumnIndex;
+                headers = cells.Skip(firstColumnIndex).Take(width).Select(cell => cell?.Trim() ?? string.Empty).ToList();
                 headerRow = rowNumber;
                 continue;
             }
 
-            var row = cells.Skip(first).Take(headers.Count).ToList();
-            if (row.Any(c => !string.IsNullOrWhiteSpace(c)))
+            var row = cells.Skip(firstColumnIndex).Take(headers.Count).ToList();
+            if (row.Any(cell => !string.IsNullOrWhiteSpace(cell)))
             {
                 rows.Add(row);
                 rowNumbers.Add(rowNumber);
@@ -136,7 +136,7 @@ public static class ExcelWorkbook
 
         return headers is null
             ? null
-            : new SheetTable(new TableData(reader.Name, headers, rows), new SheetLayout(reader.Name, headerRow, first + 1, rowNumbers));
+            : new SheetTable(new TableData(reader.Name, headers, rows), new SheetLayout(reader.Name, headerRow, firstColumnIndex + 1, rowNumbers));
     }
 }
 

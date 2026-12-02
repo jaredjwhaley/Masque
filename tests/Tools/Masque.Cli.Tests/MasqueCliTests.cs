@@ -14,8 +14,8 @@ public sealed class MasqueCliTests : IDisposable
     private const string Note = "allergic to penicillin";
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "masque-tests", $"{Guid.NewGuid():N}");
-    private readonly StringWriter _out = new();
-    private readonly StringWriter _err = new();
+    private readonly StringWriter _standardOutput = new();
+    private readonly StringWriter _standardError = new();
     private readonly FakeKeyProtector _protector = new("tester");
 
     public MasqueCliTests() => Directory.CreateDirectory(_folder);
@@ -38,10 +38,10 @@ public sealed class MasqueCliTests : IDisposable
         $"{Ssn},{FirstName},{Email},\"1,234.56\",A,{Note}\n" +
         "987-65-4321,Lee,lee@example.org,980.00,T,\n");
 
-    private int Run(params string[] args) =>
-        MasqueCli.Run([.. args, "--vault", VaultPath, "--configs", ConfigFolder], _out, _err, _protector);
+    private int Run(params string[] arguments) =>
+        MasqueCli.Run([.. arguments, "--vault", VaultPath, "--configs", ConfigFolder], _standardOutput, _standardError, _protector);
 
-    private string AllConsoleText => _out.ToString() + _err.ToString();
+    private string AllConsoleText => _standardOutput.ToString() + _standardError.ToString();
 
     [Fact]
     public void FirstRun_WithoutAccept_ProposesAConfigAndWritesNothing()
@@ -53,8 +53,8 @@ public sealed class MasqueCliTests : IDisposable
         File.Exists(CliOptions.DefaultOutputPath(input)).ShouldBeFalse();
         var config = new ConfigStore(ConfigFolder).Load(SchemaFingerprint.Compute(["SSN", "FirstName", "Email", "GrossPay", "Status", "Notes"]));
         config.ShouldNotBeNull().ReviewedByPerson.ShouldBeFalse();
-        _out.ToString().ShouldContain("SSN");
-        _out.ToString().ShouldContain("--accept");
+        _standardOutput.ToString().ShouldContain("SSN");
+        _standardOutput.ToString().ShouldContain("--accept");
     }
 
     [Fact]
@@ -90,13 +90,13 @@ public sealed class MasqueCliTests : IDisposable
     public void Output_UsesReviewedWording()
     {
         Run(StandardInput("one.csv"));
-        _out.ToString().ShouldContain(", proposed)");
+        _standardOutput.ToString().ShouldContain(", proposed)");
 
         Run(StandardInput("one.csv"), "--accept");
         Run(StandardInput("two.csv"));
 
-        _out.ToString().ShouldContain(", reviewed)");
-        _out.ToString().ShouldContain("reviewedByPerson");
+        _standardOutput.ToString().ShouldContain(", reviewed)");
+        _standardOutput.ToString().ShouldContain("reviewedByPerson");
         AllConsoleText.ShouldNotContain("confirm", Case.Insensitive);
         CliOptions.Usage.ShouldNotContain("confirm", Case.Insensitive);
     }
@@ -154,7 +154,7 @@ public sealed class MasqueCliTests : IDisposable
 
         Run(input, "--accept").ShouldBe(ExitCodes.Error);
 
-        _err.ToString().ShouldContain("header");
+        _standardError.ToString().ShouldContain("header");
         AllConsoleText.ShouldNotContain(Ssn);
         AllConsoleText.ShouldNotContain(Email);
     }
@@ -168,14 +168,14 @@ public sealed class MasqueCliTests : IDisposable
     [Fact]
     public void BadArguments_AreAUsageError()
     {
-        MasqueCli.Run(["--bogus"], _out, _err, _protector).ShouldBe(ExitCodes.Usage);
-        _err.ToString().ShouldContain("Usage: masque");
+        MasqueCli.Run(["--bogus"], _standardOutput, _standardError, _protector).ShouldBe(ExitCodes.Usage);
+        _standardError.ToString().ShouldContain("Usage: masque");
     }
 
     [Fact]
     public void Help_PrintsUsageAndSucceeds()
     {
-        MasqueCli.Run(["--help"], _out, _err, _protector).ShouldBe(ExitCodes.Success);
-        _out.ToString().ShouldContain("Usage: masque");
+        MasqueCli.Run(["--help"], _standardOutput, _standardError, _protector).ShouldBe(ExitCodes.Success);
+        _standardOutput.ToString().ShouldContain("Usage: masque");
     }
 }

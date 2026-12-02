@@ -39,18 +39,18 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
     {
         if (eventData.Context is { } context && Check(context) is { } changes)
         {
-            SavePlan plan;
+            SavePlan savePlan;
             context.Database.OpenConnection();
             try
             {
-                plan = PlanSave(context, changes);
+                savePlan = PlanSave(context, changes);
             }
             finally
             {
                 context.Database.CloseConnection();
             }
 
-            Begin(context, plan);
+            Begin(context, savePlan);
         }
 
         return result;
@@ -62,18 +62,18 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
     {
         if (eventData.Context is { } context && Check(context) is { } changes)
         {
-            SavePlan plan;
+            SavePlan savePlan;
             await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                plan = PlanSave(context, changes);
+                savePlan = PlanSave(context, changes);
             }
             finally
             {
                 await context.Database.CloseConnectionAsync().ConfigureAwait(false);
             }
 
-            Begin(context, plan);
+            Begin(context, savePlan);
         }
 
         return result;
@@ -121,7 +121,7 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
     {
         // Entries() runs change detection when the context has it on, the same detection SaveChanges itself runs.
         var changes = context.ChangeTracker.Entries()
-            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Where(entry => entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             .ToList();
         if (changes.Count == 0)
         {
@@ -157,13 +157,13 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
             foreach (var mapping in property.GetTableColumnMappings())
             {
                 var table = new TableReference(mapping.TableMapping.Table.Schema, mapping.TableMapping.Table.Name);
-                if (!maskedByTable.TryGetValue(table.Qualified, out var masked))
+                if (!maskedByTable.TryGetValue(table.Qualified, out var maskedColumns))
                 {
-                    masked = sessions.Gate.ProtectedColumns(session, table, grant);
-                    maskedByTable[table.Qualified] = masked;
+                    maskedColumns = sessions.Gate.ProtectedColumns(session, table, grant);
+                    maskedByTable[table.Qualified] = maskedColumns;
                 }
 
-                if (masked.TryGetValue(mapping.Column.Name, out var type))
+                if (maskedColumns.TryGetValue(mapping.Column.Name, out var type))
                 {
                     return type;
                 }
@@ -184,13 +184,13 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
             }
 
             // An insert writes every property; an update writes only the modified ones.
-            var written = entry.Properties.Where(p => entry.State == EntityState.Added || p.IsModified);
+            var written = entry.Properties.Where(property => entry.State == EntityState.Added || property.IsModified);
             foreach (var property in written)
             {
                 if (property.CurrentValue is string text
-                    && RealValueToWrite(MaskedType(property.Metadata), text, stored, property.Metadata) is { } real)
+                    && RealValueToWrite(MaskedType(property.Metadata), text, stored, property.Metadata) is { } realValue)
                 {
-                    swaps.Add(new TokenSwap(property, text, real));
+                    swaps.Add(new TokenSwap(property, text, realValue));
                 }
             }
         }
@@ -211,8 +211,8 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
             && stored is not null
             && stored.TryGetValue(property, out var current)
             && current is string spelling
-            && sessions.Gate.StoredForms(type, text) is { } forms
-            && forms.Contains(spelling, StringComparer.Ordinal))
+            && sessions.Gate.StoredForms(type, text) is { } storedForms
+            && storedForms.Contains(spelling, StringComparer.Ordinal))
         {
             return spelling;
         }
@@ -249,9 +249,9 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
                 return null;
             }
 
-            if (original is string text && maskedType(key) is { } type && sessions.Gate.StoredForms(type, text) is { } forms)
+            if (original is string text && maskedType(key) is { } type && sessions.Gate.StoredForms(type, text) is { } storedForms)
             {
-                conditions.Add(new KeyCondition(column, [.. forms]));
+                conditions.Add(new KeyCondition(column, [.. storedForms]));
                 tokenKeys.Add((key, text));
             }
             else
@@ -264,25 +264,25 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
         var tokenWrites = entry.State != EntityState.Modified
             ? []
             : entry.Properties
-                .Where(p => p.IsModified
-                    && p.CurrentValue is string text
-                    && maskedType(p.Metadata) is { } type
+                .Where(property => property.IsModified
+                    && property.CurrentValue is string text
+                    && maskedType(property.Metadata) is { } type
                     && sessions.Gate.StoredForms(type, text) is not null)
-                .Select(p => p.Metadata)
+                .Select(property => property.Metadata)
                 .ToList();
 
-        var toRead = tokenKeys.Select(k => k.Property)
+        var toRead = tokenKeys.Select(tokenKey => tokenKey.Property)
             .Concat(tokenWrites)
             .Distinct()
-            .Select(p => (Property: p, Column: p.GetColumnName(table)))
-            .Where(p => p.Column is not null)
+            .Select(property => (Property: property, Column: property.GetColumnName(table)))
+            .Where(propertyColumn => propertyColumn.Column is not null)
             .ToList();
         if (toRead.Count == 0)
         {
             return null;
         }
 
-        var rows = StoredRowReader.Read(context, table, conditions, [.. toRead.Select(p => p.Column!)]);
+        var rows = StoredRowReader.Read(context, table, conditions, [.. toRead.Select(propertyColumn => propertyColumn.Column!)]);
         if (rows.Count > 1)
         {
             // Never quote the key: it is a token, and the message may reach the caller's logs.
@@ -305,9 +305,9 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
 
         foreach (var (property, token) in tokenKeys)
         {
-            if (stored.GetValueOrDefault(property) is string real)
+            if (stored.GetValueOrDefault(property) is string realValue)
             {
-                realKeys[token] = real;
+                realKeys[token] = realValue;
             }
         }
 
@@ -318,16 +318,16 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
     /// Puts the real values in place, records the real keys for the command interceptor, and lets the context's
     /// statements through the database's guard until the save ends.
     /// </summary>
-    private void Begin(DbContext context, SavePlan plan)
+    private void Begin(DbContext context, SavePlan savePlan)
     {
         End(context);
         var window = sessions.For(context.Database.GetDbConnection()).AllowWrites();
-        _saves.Add(context, new SaveInProgress(window, plan.Swaps));
-        sessions.Keys.Begin(context, plan.RealKeys);
+        _saves.Add(context, new SaveInProgress(window, savePlan.Swaps));
+        sessions.Keys.Begin(context, savePlan.RealKeys);
 
-        foreach (var swap in plan.Swaps)
+        foreach (var tokenSwap in savePlan.Swaps)
         {
-            swap.Property.CurrentValue = swap.RealValue;
+            tokenSwap.Property.CurrentValue = tokenSwap.RealValue;
         }
     }
 
@@ -338,7 +338,7 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
     /// </summary>
     private void End(DbContext? context)
     {
-        if (context is null || !_saves.TryGetValue(context, out var save))
+        if (context is null || !_saves.TryGetValue(context, out var saveInProgress))
         {
             return;
         }
@@ -347,20 +347,20 @@ internal sealed class MasqueSaveChangesInterceptor(MasqueEfSessions sessions) : 
         sessions.Keys.End(context);
         try
         {
-            foreach (var swap in save.Swaps)
+            foreach (var tokenSwap in saveInProgress.Swaps)
             {
-                var accepted = swap.Property.EntityEntry.State == EntityState.Unchanged;
-                swap.Property.CurrentValue = swap.Token;
+                var accepted = tokenSwap.Property.EntityEntry.State == EntityState.Unchanged;
+                tokenSwap.Property.CurrentValue = tokenSwap.Token;
                 if (accepted)
                 {
-                    swap.Property.OriginalValue = swap.Token;
-                    swap.Property.IsModified = false;
+                    tokenSwap.Property.OriginalValue = tokenSwap.Token;
+                    tokenSwap.Property.IsModified = false;
                 }
             }
         }
         finally
         {
-            save.WriteWindow.Dispose();
+            saveInProgress.WriteWindow.Dispose();
         }
     }
 

@@ -17,7 +17,7 @@ public sealed class SqliteDialect : MasqueDialect
     // what the caller wrote. Other codes could describe data, so their messages are hidden.
     private const int SqliteError = 1;
     private const int SqliteReadOnly = 8;
-    private const int SqliteAuth = 23;
+    private const int SqliteAuthorizationDeniedCode = 23;
 
     /// <summary>Functions that reach files or load code; denied even if the SQL check missed them.</summary>
     private static readonly HashSet<string> DeniedFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -72,7 +72,7 @@ public sealed class SqliteDialect : MasqueDialect
         {
             SqliteError => exception.Message,
             SqliteReadOnly => "The database is read-only.",
-            SqliteAuth => "Masque's connection guard refused the statement (a schema change, file access or unchecked write).",
+            SqliteAuthorizationDeniedCode => "Masque's connection guard refused the statement (a schema change, file access or unchecked write).",
             _ => $"SQLite error {code}. Details are hidden because they could include data.",
         });
     }
@@ -87,14 +87,14 @@ public sealed class SqliteDialect : MasqueDialect
         var handle = ((SqliteConnection)connection).Handle;
 
         raw.sqlite3_limit(handle, raw.SQLITE_LIMIT_ATTACHED, 0);
-        raw.sqlite3_set_authorizer(handle, (_, action, _, second, _, _) => Authorize(action, second, writesAllowed), null);
+        raw.sqlite3_set_authorizer(handle, (_, action, _, actionDetail, _, _) => Authorize(action, actionDetail, writesAllowed), null);
     }
 
     /// <summary>SQLite's authorizer callback: returns <c>SQLITE_OK</c> or <c>SQLITE_DENY</c> for one action.</summary>
     /// <param name="action">The action code (sqlite3.h <c>SQLITE_CREATE_TABLE</c> and so on).</param>
-    /// <param name="second">The action's second detail (for a function call, its name).</param>
+    /// <param name="actionDetail">The action's second detail (for a function call, its name).</param>
     /// <param name="writesAllowed">Whether a checked write is running.</param>
-    private static int Authorize(int action, string? second, Func<bool> writesAllowed)
+    private static int Authorize(int action, string? actionDetail, Func<bool> writesAllowed)
     {
         return action switch
         {
@@ -109,7 +109,7 @@ public sealed class SqliteDialect : MasqueDialect
             // Writes run only while Masque has checked and allowed them.
             raw.SQLITE_INSERT or raw.SQLITE_UPDATE or raw.SQLITE_DELETE => writesAllowed() ? raw.SQLITE_OK : raw.SQLITE_DENY,
 
-            raw.SQLITE_FUNCTION when second is not null && DeniedFunctions.Contains(second) => raw.SQLITE_DENY,
+            raw.SQLITE_FUNCTION when actionDetail is not null && DeniedFunctions.Contains(actionDetail) => raw.SQLITE_DENY,
 
             // Reads, selects, transactions, savepoints and PRAGMA (Microsoft.Data.Sqlite uses it internally).
             _ => raw.SQLITE_OK,

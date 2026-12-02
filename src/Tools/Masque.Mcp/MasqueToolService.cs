@@ -114,9 +114,9 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
             using var reader = (MaskingDbDataReader)command.ExecuteReader();
             return new ToolReply(ReplyFormatter.Result(opened.Name, ReadAll(reader, Math.Clamp(maxRows, 1, MaxRowsLimit))), IsError: false);
         }
-        catch (ReviewRequiredException ex)
+        catch (ReviewRequiredException exception)
         {
-            return new ToolReply(ReplyFormatter.NeedsReview(ex.Pending), IsError: false);
+            return new ToolReply(ReplyFormatter.NeedsReview(exception.Pending), IsError: false);
         }
     });
 
@@ -159,9 +159,9 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
             var saved = opened.Files?.SaveChanges(copyName) ?? [];
             return new ToolReply(ReplyFormatter.Executed(opened.Name, changed, saved, copyRequested: copyName is not null), IsError: false);
         }
-        catch (ReviewRequiredException ex)
+        catch (ReviewRequiredException exception)
         {
-            return new ToolReply(ReplyFormatter.NeedsReview(ex.Pending), IsError: false);
+            return new ToolReply(ReplyFormatter.NeedsReview(exception.Pending), IsError: false);
         }
     });
 
@@ -222,26 +222,26 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
             {
                 return call();
             }
-            catch (Exception ex) when (ex is QueryRejectedException or QueryFailedException or SourceException or PolicyException
+            catch (Exception exception) when (exception is QueryRejectedException or QueryFailedException or SourceException or PolicyException
                 or CsvTableException or ExcelWorkbookException or TableFileException or VaultAccessException or TokenSpaceExhaustedException
                 or PlatformNotSupportedException or NotSupportedException or FileNotFoundException or DirectoryNotFoundException
                 or UnauthorizedAccessException)
             {
                 // These messages are written to name files, tables, columns and causes, never data.
-                return Error(ex.Message);
+                return Error(exception.Message);
             }
-            catch (DbException ex)
+            catch (DbException exception)
             {
-                return Error($"the database reported error {ex.ErrorCode}. Details are hidden because they could include data.");
+                return Error($"the database reported error {exception.ErrorCode}. Details are hidden because they could include data.");
             }
             catch (JsonException)
             {
                 return Error("a Masque config or sources file is not valid JSON. Fix the file and try again.");
             }
-            catch (Exception ex)
+            catch (Exception exception)
             {
                 // Unknown errors may carry data in their message, so only the type is shown.
-                return Error($"unexpected {ex.GetType().Name}. Details are hidden so that no data is shown.");
+                return Error($"unexpected {exception.GetType().Name}. Details are hidden so that no data is shown.");
             }
         }
     }

@@ -27,13 +27,13 @@ public sealed class ExcelWorkbookTests : IDisposable
     [Fact]
     public void ReadTables_OneTablePerNonEmptySheet()
     {
-        var path = Build(wb =>
+        var path = Build(workbook =>
         {
-            var people = wb.AddWorksheet("People");
+            var people = workbook.AddWorksheet("People");
             people.Cell("A1").Value = "Ssn";
             people.Cell("A2").Value = "123-45-6789";
-            wb.AddWorksheet("Empty");
-            var visits = wb.AddWorksheet("Visits");
+            workbook.AddWorksheet("Empty");
+            var visits = workbook.AddWorksheet("Visits");
             visits.Cell("A1").Value = "VisitId";
             visits.Cell("A2").Value = 7;
         });
@@ -49,9 +49,9 @@ public sealed class ExcelWorkbookTests : IDisposable
     [Fact]
     public void ReadTables_HeaderIsFirstNonBlankRow()
     {
-        var path = Build(wb =>
+        var path = Build(workbook =>
         {
-            var sheet = wb.AddWorksheet("S");
+            var sheet = workbook.AddWorksheet("S");
             sheet.Cell("A3").Value = "Name";
             sheet.Cell("A4").Value = "Zebulon";
         });
@@ -66,9 +66,9 @@ public sealed class ExcelWorkbookTests : IDisposable
     [Fact]
     public void ReadTables_ConvertsTypedCells()
     {
-        var path = Build(wb =>
+        var path = Build(workbook =>
         {
-            var sheet = wb.AddWorksheet("S");
+            var sheet = workbook.AddWorksheet("S");
             sheet.Cell("A1").Value = "Pay";
             sheet.Cell("B1").Value = "Born";
             sheet.Cell("A2").Value = 1234.5;
@@ -82,9 +82,9 @@ public sealed class ExcelWorkbookTests : IDisposable
     [Fact]
     public void ReadTables_DropsBlankRowsAndHeaderlessColumns()
     {
-        var path = Build(wb =>
+        var path = Build(workbook =>
         {
-            var sheet = wb.AddWorksheet("S");
+            var sheet = workbook.AddWorksheet("S");
             sheet.Cell("A1").Value = "Id";
             sheet.Cell("A2").Value = 1;
             sheet.Cell("C2").Value = "stray";

@@ -72,10 +72,10 @@ internal static class XlsxCellWriter
 
             return stream.ToArray();
         }
-        catch (Exception ex) when (ex is not (TableFileException or OutOfMemoryException))
+        catch (Exception exception) when (exception is not (TableFileException or OutOfMemoryException))
         {
             // The SDK's messages can quote cell text, so only the exception type is kept.
-            throw new TableFileException($"Could not write the changes into {name} ({ex.GetType().Name}). Nothing was saved.");
+            throw new TableFileException($"Could not write the changes into {name} ({exception.GetType().Name}). Nothing was saved.");
         }
     }
 
@@ -83,12 +83,12 @@ internal static class XlsxCellWriter
     private static Worksheet Worksheet(string name, WorkbookPart workbook, string sheetName)
     {
         var sheet = workbook.Workbook.Sheets?.Elements<Sheet>().FirstOrDefault(s => s.Name?.Value == sheetName);
-        if (sheet?.Id?.Value is not { } id || workbook.GetPartById(id) is not WorksheetPart part)
+        if (sheet?.Id?.Value is not { } id || workbook.GetPartById(id) is not WorksheetPart worksheetPart)
         {
             throw new TableFileException($"Sheet {sheetName} in {name} could not be found to save changes. Nothing was saved.");
         }
 
-        return part.Worksheet;
+        return worksheetPart.Worksheet;
     }
 
     /// <summary>Sets one cell, creating its row or cell element when the cell was never stored.</summary>
@@ -98,8 +98,8 @@ internal static class XlsxCellWriter
 
         if (write.StyleFrom is { } source)
         {
-            var style = FindCell(sheetData, source.Row, source.Column)?.StyleIndex?.Value;
-            cell.StyleIndex = style is { } index ? new UInt32Value(index) : null;
+            var styleIndex = FindCell(sheetData, source.Row, source.Column)?.StyleIndex?.Value;
+            cell.StyleIndex = styleIndex is { } index ? new UInt32Value(index) : null;
         }
 
         // Clears the old value (<v>, or <is> inline text) and type; formulas are refused before this point.
@@ -209,9 +209,9 @@ internal static class XlsxCellWriter
     private static string ColumnName(int columnNumber)
     {
         var letters = string.Empty;
-        for (var n = columnNumber; n > 0; n = (n - 1) / 26)
+        for (var remainingColumn = columnNumber; remainingColumn > 0; remainingColumn = (remainingColumn - 1) / 26)
         {
-            letters = (char)('A' + ((n - 1) % 26)) + letters;
+            letters = (char)('A' + ((remainingColumn - 1) % 26)) + letters;
         }
 
         return letters;
@@ -221,9 +221,9 @@ internal static class XlsxCellWriter
     private static int ColumnNumber(string reference)
     {
         var number = 0;
-        foreach (var c in reference.TakeWhile(char.IsAsciiLetter))
+        foreach (var character in reference.TakeWhile(char.IsAsciiLetter))
         {
-            number = (number * 26) + (char.ToUpperInvariant(c) - 'A' + 1);
+            number = (number * 26) + (char.ToUpperInvariant(character) - 'A' + 1);
         }
 
         return number;

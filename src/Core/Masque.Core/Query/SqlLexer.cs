@@ -62,73 +62,73 @@ internal static class SqlLexer
         ArgumentNullException.ThrowIfNull(sql);
 
         var tokens = new List<SqlToken>();
-        var i = 0;
+        var position = 0;
 
-        while (i < sql.Length)
+        while (position < sql.Length)
         {
-            var c = sql[i];
-            var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
+            var character = sql[position];
+            var next = position + 1 < sql.Length ? sql[position + 1] : '\0';
 
-            if (char.IsWhiteSpace(c))
+            if (char.IsWhiteSpace(character))
             {
-                i++;
+                position++;
             }
-            else if (c == '-' && next == '-')
+            else if (character == '-' && next == '-')
             {
-                var end = sql.IndexOf('\n', i);
-                i = end < 0 ? sql.Length : end + 1;
+                var end = sql.IndexOf('\n', position);
+                position = end < 0 ? sql.Length : end + 1;
             }
-            else if (c == '/' && next == '*')
+            else if (character == '/' && next == '*')
             {
-                i = SkipBlockComment(sql, i);
+                position = SkipBlockComment(sql, position);
             }
-            else if (c == '\'')
+            else if (character == '\'')
             {
-                i = ReadQuoted(sql, i, i, '\'', SqlTokenKind.String, tokens);
+                position = ReadQuoted(sql, position, position, '\'', SqlTokenKind.String, tokens);
             }
-            else if ((c is 'N' or 'n' or 'X' or 'x') && next == '\'')
+            else if ((character is 'N' or 'n' or 'X' or 'x') && next == '\'')
             {
                 // N'...' (Unicode) and X'...' (bytes) are string literals with a one-letter prefix.
-                i = ReadQuoted(sql, i, i + 1, '\'', SqlTokenKind.String, tokens);
+                position = ReadQuoted(sql, position, position + 1, '\'', SqlTokenKind.String, tokens);
             }
-            else if (c is '"' or '`')
+            else if (character is '"' or '`')
             {
-                i = ReadQuoted(sql, i, i, c, SqlTokenKind.QuotedName, tokens);
+                position = ReadQuoted(sql, position, position, character, SqlTokenKind.QuotedName, tokens);
             }
-            else if (c == '[')
+            else if (character == '[')
             {
-                i = ReadQuoted(sql, i, i, ']', SqlTokenKind.QuotedName, tokens);
+                position = ReadQuoted(sql, position, position, ']', SqlTokenKind.QuotedName, tokens);
             }
-            else if (char.IsDigit(c) || (c == '.' && char.IsDigit(next)))
+            else if (char.IsDigit(character) || (character == '.' && char.IsDigit(next)))
             {
-                i = ReadWhile(sql, i, ch => char.IsLetterOrDigit(ch) || ch is '.' or '_', SqlTokenKind.Number, tokens);
+                position = ReadWhile(sql, position, candidate => char.IsLetterOrDigit(candidate) || candidate is '.' or '_', SqlTokenKind.Number, tokens);
             }
-            else if ((c is '@' or ':' && (IsWordStart(next) || next == '@')) || (c == '$' && char.IsLetterOrDigit(next)))
+            else if ((character is '@' or ':' && (IsWordStart(next) || next == '@')) || (character == '$' && char.IsLetterOrDigit(next)))
             {
-                i = ReadWhile(sql, i, ch => IsWordPart(ch) || ch == '@', SqlTokenKind.Parameter, tokens, skipFirst: true);
+                position = ReadWhile(sql, position, candidate => IsWordPart(candidate) || candidate == '@', SqlTokenKind.Parameter, tokens, skipFirst: true);
             }
-            else if (c == '?')
+            else if (character == '?')
             {
-                i = ReadWhile(sql, i, char.IsDigit, SqlTokenKind.Parameter, tokens, skipFirst: true);
+                position = ReadWhile(sql, position, char.IsDigit, SqlTokenKind.Parameter, tokens, skipFirst: true);
             }
-            else if (IsWordStart(c))
+            else if (IsWordStart(character))
             {
-                i = ReadWhile(sql, i, IsWordPart, SqlTokenKind.Word, tokens);
+                position = ReadWhile(sql, position, IsWordPart, SqlTokenKind.Word, tokens);
             }
             else
             {
-                var symbol = LongSymbols.FirstOrDefault(s => string.CompareOrdinal(sql, i, s, 0, s.Length) == 0) ?? c.ToString();
-                tokens.Add(new SqlToken(SqlTokenKind.Symbol, symbol, i, symbol.Length));
-                i += symbol.Length;
+                var symbol = LongSymbols.FirstOrDefault(longSymbol => string.CompareOrdinal(sql, position, longSymbol, 0, longSymbol.Length) == 0) ?? character.ToString();
+                tokens.Add(new SqlToken(SqlTokenKind.Symbol, symbol, position, symbol.Length));
+                position += symbol.Length;
             }
         }
 
         return tokens;
     }
 
-    private static bool IsWordStart(char c) => char.IsLetter(c) || c is '_' or '#';
+    private static bool IsWordStart(char character) => char.IsLetter(character) || character is '_' or '#';
 
-    private static bool IsWordPart(char c) => char.IsLetterOrDigit(c) || c is '_' or '$' or '#';
+    private static bool IsWordPart(char character) => char.IsLetterOrDigit(character) || character is '_' or '$' or '#';
 
     /// <summary>Returns the index just past a <c>/* */</c> comment.</summary>
     /// <remarks>
@@ -156,43 +156,43 @@ internal static class SqlLexer
     private static int ReadQuoted(string sql, int tokenStart, int quoteIndex, char close, SqlTokenKind kind, List<SqlToken> tokens)
     {
         var text = new StringBuilder();
-        var i = quoteIndex + 1;
+        var position = quoteIndex + 1;
 
-        while (i < sql.Length)
+        while (position < sql.Length)
         {
-            if (sql[i] == close)
+            if (sql[position] == close)
             {
-                if (i + 1 < sql.Length && sql[i + 1] == close)
+                if (position + 1 < sql.Length && sql[position + 1] == close)
                 {
                     text.Append(close);
-                    i += 2;
+                    position += 2;
                     continue;
                 }
 
-                tokens.Add(new SqlToken(kind, text.ToString(), tokenStart, i + 1 - tokenStart));
-                return i + 1;
+                tokens.Add(new SqlToken(kind, text.ToString(), tokenStart, position + 1 - tokenStart));
+                return position + 1;
             }
 
-            text.Append(sql[i]);
-            i++;
+            text.Append(sql[position]);
+            position++;
         }
 
         throw Unterminated(kind == SqlTokenKind.String ? "string" : "quoted name");
     }
 
-    /// <summary>Reads characters while <paramref name="part"/> holds. Returns the index past the token.</summary>
-    private static int ReadWhile(string sql, int start, Func<char, bool> part, SqlTokenKind kind, List<SqlToken> tokens, bool skipFirst = false)
+    /// <summary>Reads characters while <paramref name="isTokenCharacter"/> holds. Returns the index past the token.</summary>
+    private static int ReadWhile(string sql, int start, Func<char, bool> isTokenCharacter, SqlTokenKind kind, List<SqlToken> tokens, bool skipFirst = false)
     {
-        var i = skipFirst ? start + 1 : start;
-        while (i < sql.Length && part(sql[i]))
+        var position = skipFirst ? start + 1 : start;
+        while (position < sql.Length && isTokenCharacter(sql[position]))
         {
-            i++;
+            position++;
         }
 
-        tokens.Add(new SqlToken(kind, sql[start..i], start, i - start));
-        return i;
+        tokens.Add(new SqlToken(kind, sql[start..position], start, position - start));
+        return position;
     }
 
-    private static QueryRejectedException Unterminated(string what) =>
-        new($"The query has an unterminated {what}. Close it and try again.");
+    private static QueryRejectedException Unterminated(string elementName) =>
+        new($"The query has an unterminated {elementName}. Close it and try again.");
 }

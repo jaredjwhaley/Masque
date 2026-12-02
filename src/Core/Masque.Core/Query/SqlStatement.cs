@@ -143,17 +143,17 @@ public sealed class SqlStatement
     }
 
     /// <summary>Checks how the statement uses masked columns.</summary>
-    /// <param name="masked">The columns masked for this caller, by column name, with their types.</param>
+    /// <param name="maskedColumns">The columns masked for this caller, by column name, with their types.</param>
     /// <returns>The masked names the statement can return and the literals it compares with masked columns.</returns>
     /// <exception cref="QueryRejectedException">
     /// A masked column is sorted on, pattern-matched, range-compared, passed to a function other than COUNT, used in
     /// arithmetic, compared with an unmasked column, changed by UPDATE, or copied into another table or column.
     /// </exception>
-    public StatementReview Review(IReadOnlyDictionary<string, SensitiveDataType> masked)
+    public StatementReview Review(IReadOnlyDictionary<string, SensitiveDataType> maskedColumns)
     {
-        ArgumentNullException.ThrowIfNull(masked);
+        ArgumentNullException.ThrowIfNull(maskedColumns);
 
-        var names = SqlWalker.TrackAliases(_tokens, masked);
+        var names = SqlWalker.TrackAliases(_tokens, maskedColumns);
         var result = new SqlWalker(_tokens, names).Walk();
         return new StatementReview(names, result.TokenFilters, result.WrittenValues);
     }

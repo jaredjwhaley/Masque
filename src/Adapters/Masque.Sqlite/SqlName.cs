@@ -15,21 +15,21 @@ internal static class SqlName
     /// <returns>Sanitized names in the same order.</returns>
     public static IReadOnlyList<string> MakeUnique(IEnumerable<string?> names, string fallbackPrefix)
     {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<string>();
         var position = 0;
 
-        foreach (var raw in names)
+        foreach (var rawName in names)
         {
             position++;
-            var name = Sanitize(raw);
+            var name = Sanitize(rawName);
             if (name.Length == 0)
             {
                 name = $"{fallbackPrefix}{position}";
             }
 
             var candidate = name;
-            for (var suffix = 2; !used.Add(candidate); suffix++)
+            for (var suffix = 2; !usedNames.Add(candidate); suffix++)
             {
                 candidate = $"{name}_{suffix}";
             }
@@ -46,14 +46,14 @@ internal static class SqlName
     public static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     /// <summary>Replaces each run of other characters with one underscore, trims underscores, and prefixes a leading digit.</summary>
-    private static string Sanitize(string? raw)
+    private static string Sanitize(string? rawName)
     {
         var builder = new StringBuilder();
-        foreach (var c in raw ?? string.Empty)
+        foreach (var character in rawName ?? string.Empty)
         {
-            if (char.IsAsciiLetterOrDigit(c))
+            if (char.IsAsciiLetterOrDigit(character))
             {
-                builder.Append(c);
+                builder.Append(character);
             }
             else if (builder.Length > 0 && builder[^1] != '_')
             {

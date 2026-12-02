@@ -72,9 +72,9 @@ internal sealed class VaultCrypto : IDisposable
             _aes.Decrypt(blob.AsSpan(0, NonceSize), blob.AsSpan(NonceSize + TagSize), blob.AsSpan(NonceSize, TagSize), plaintext, associatedData);
             return Encoding.UTF8.GetString(plaintext);
         }
-        catch (CryptographicException ex)
+        catch (CryptographicException exception)
         {
-            throw new VaultAccessException("A vault entry is damaged or was altered.", ex);
+            throw new VaultAccessException("A vault entry is damaged or was altered.", exception);
         }
         finally
         {

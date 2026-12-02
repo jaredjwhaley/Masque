@@ -264,15 +264,15 @@ public class SqlStatementTests
     [Fact]
     public void Review_UpdateValues_AreWrittenValues()
     {
-        var review = Review("UPDATE People SET SSN = '900-11-2222', Status = 'A', Name = @n WHERE SSN = 'x'");
+        var statementReview = Review("UPDATE People SET SSN = '900-11-2222', Status = 'A', Name = @n WHERE SSN = 'x'");
 
-        review.WrittenValues.Select(v => (v.Text, v.Kind, v.Type)).ShouldBe(
+        statementReview.WrittenValues.Select(v => (v.Text, v.Kind, v.Type)).ShouldBe(
         [
             ("900-11-2222", TokenFilterKind.Literal, (SensitiveDataType?)SensitiveDataType.Ssn),
             ("A", TokenFilterKind.Literal, null),
             ("@n", TokenFilterKind.Parameter, SensitiveDataType.Name),
         ]);
-        review.TokenFilters.Select(f => f.Text).ShouldBe(["x"]);
+        statementReview.TokenFilters.Select(f => f.Text).ShouldBe(["x"]);
     }
 
     /// <summary>
@@ -317,10 +317,10 @@ public class SqlStatementTests
     [Fact]
     public void Review_CaseConditionInSet_IsAFilterNotAWrittenValue()
     {
-        var review = Review("UPDATE People SET Status = CASE WHEN SSN = 'x' THEN 'A' ELSE 'B' END");
+        var statementReview = Review("UPDATE People SET Status = CASE WHEN SSN = 'x' THEN 'A' ELSE 'B' END");
 
-        review.TokenFilters.Select(f => f.Text).ShouldBe(["x"]);
-        review.WrittenValues.Select(v => v.Text).ShouldBe(["A", "B"]);
+        statementReview.TokenFilters.Select(f => f.Text).ShouldBe(["x"]);
+        statementReview.WrittenValues.Select(v => v.Text).ShouldBe(["A", "B"]);
     }
 
     /// <summary>A SELECT writes nothing.</summary>

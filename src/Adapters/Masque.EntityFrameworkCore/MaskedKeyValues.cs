@@ -54,9 +54,9 @@ internal sealed class MaskedKeyValues
 
         foreach (DbParameter parameter in command.Parameters)
         {
-            if (parameter.Value is string token && realByToken.TryGetValue(token, out var real))
+            if (parameter.Value is string token && realByToken.TryGetValue(token, out var realValue))
             {
-                parameter.Value = real;
+                parameter.Value = realValue;
             }
         }
     }

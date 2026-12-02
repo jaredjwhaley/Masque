@@ -7,9 +7,9 @@ namespace Masque.Core.Query;
 /// </summary>
 internal sealed partial class SqlWalker
 {
-    private readonly List<SqlToken> _t;
-    private readonly IReadOnlyDictionary<string, SensitiveDataType> _masked;
-    private readonly int[] _match;
+    private readonly List<SqlToken> _tokens;
+    private readonly IReadOnlyDictionary<string, SensitiveDataType> _maskedColumns;
+    private readonly int[] _matchingParenthesis;
     private readonly Stack<Scope> _scopes = new();
     private readonly List<TableReference> _tables = [];
     private readonly HashSet<string> _aliases = new(StringComparer.OrdinalIgnoreCase);
@@ -28,12 +28,12 @@ internal sealed partial class SqlWalker
 
     /// <summary>Prepares a walk.</summary>
     /// <param name="tokens">The statement's tokens, trailing semicolons removed.</param>
-    /// <param name="masked">Masked column names and aliases, with their types; empty to check shape only.</param>
-    public SqlWalker(List<SqlToken> tokens, IReadOnlyDictionary<string, SensitiveDataType> masked)
+    /// <param name="maskedColumns">Masked column names and aliases, with their types; empty to check shape only.</param>
+    public SqlWalker(List<SqlToken> tokens, IReadOnlyDictionary<string, SensitiveDataType> maskedColumns)
     {
-        _t = tokens;
-        _masked = masked;
-        _match = MatchParentheses(tokens);
+        _tokens = tokens;
+        _maskedColumns = maskedColumns;
+        _matchingParenthesis = MatchParentheses(tokens);
     }
 
     /// <summary>Where a token sits.</summary>
@@ -58,10 +58,10 @@ internal sealed partial class SqlWalker
 
         _scopes.Push(new Scope(ScopeKind.Root, -1, inWriteSource: false, functionName: null, parent: null));
 
-        var i = 0;
-        while (i < _t.Count)
+        var tokenIndex = 0;
+        while (tokenIndex < _tokens.Count)
         {
-            i = Step(i);
+            tokenIndex = Step(tokenIndex);
         }
 
         if (_writeTarget is not null && !(_writeTarget.Schema is null && _aliases.Contains(_writeTarget.Name)))
@@ -82,42 +82,42 @@ internal sealed partial class SqlWalker
     /// new is found, so a renamed column stays masked through subqueries and WITH.
     /// </summary>
     /// <param name="tokens">The statement's tokens.</param>
-    /// <param name="masked">The masked column names.</param>
+    /// <param name="maskedColumns">The masked column names.</param>
     /// <returns>The masked names plus their aliases (case-insensitive).</returns>
-    public static Dictionary<string, SensitiveDataType> TrackAliases(List<SqlToken> tokens, IReadOnlyDictionary<string, SensitiveDataType> masked)
+    public static Dictionary<string, SensitiveDataType> TrackAliases(List<SqlToken> tokens, IReadOnlyDictionary<string, SensitiveDataType> maskedColumns)
     {
         var names = new Dictionary<string, SensitiveDataType>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, type) in masked)
+        foreach (var (name, type) in maskedColumns)
         {
             names.TryAdd(name, type);
         }
 
-        bool added;
+        bool aliasAdded;
         do
         {
-            added = false;
-            for (var i = 0; i < tokens.Count; i++)
+            aliasAdded = false;
+            for (var tokenIndex = 0; tokenIndex < tokens.Count; tokenIndex++)
             {
-                if (!SqlKeywords.IsName(tokens[i]))
+                if (!SqlKeywords.IsName(tokens[tokenIndex]))
                 {
                     continue;
                 }
 
-                var end = ChainEnd(tokens, i);
+                var end = ChainEnd(tokens, tokenIndex);
                 if (names.TryGetValue(tokens[end].Text, out var type))
                 {
-                    var k = end + 1;
-                    var alias = k + 1 < tokens.Count && tokens[k].IsWord("AS") && SqlKeywords.IsName(tokens[k + 1]) ? tokens[k + 1].Text
-                        : k < tokens.Count && SqlKeywords.IsName(tokens[k]) ? tokens[k].Text
+                    var afterNameIndex = end + 1;
+                    var alias = afterNameIndex + 1 < tokens.Count && tokens[afterNameIndex].IsWord("AS") && SqlKeywords.IsName(tokens[afterNameIndex + 1]) ? tokens[afterNameIndex + 1].Text
+                        : afterNameIndex < tokens.Count && SqlKeywords.IsName(tokens[afterNameIndex]) ? tokens[afterNameIndex].Text
                         : null;
 
-                    added |= alias is not null && names.TryAdd(alias, type);
+                    aliasAdded |= alias is not null && names.TryAdd(alias, type);
                 }
 
-                i = end;
+                tokenIndex = end;
             }
         }
-        while (added);
+        while (aliasAdded);
 
         return names;
     }
@@ -127,17 +127,17 @@ internal sealed partial class SqlWalker
     /// <summary>Refuses semicolons between statements and forbidden words.</summary>
     private void CheckWords()
     {
-        if (_t.Count == 0)
+        if (_tokens.Count == 0)
         {
             throw new QueryRejectedException("The query is empty. Send one SELECT, INSERT, UPDATE or DELETE statement.");
         }
 
-        if (_t.Any(t => t.IsSymbol(";")))
+        if (_tokens.Any(t => t.IsSymbol(";")))
         {
             throw new QueryRejectedException("Send one statement at a time; the query contains more than one.");
         }
 
-        foreach (var token in _t.Where(t => t.Kind == SqlTokenKind.Word))
+        foreach (var token in _tokens.Where(t => t.Kind == SqlTokenKind.Word))
         {
             if (SqlKeywords.SetOperators.Contains(token.Text))
             {
@@ -158,59 +158,59 @@ internal sealed partial class SqlWalker
     /// <summary>Reads the optional WITH list and finds the main statement's keyword.</summary>
     private void ReadHeader()
     {
-        var i = 0;
+        var tokenIndex = 0;
 
-        if (_t[0].IsWord("WITH"))
+        if (_tokens[0].IsWord("WITH"))
         {
-            i = 1;
-            if (i < _t.Count && _t[i].IsWord("RECURSIVE"))
+            tokenIndex = 1;
+            if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("RECURSIVE"))
             {
-                i++;
+                tokenIndex++;
             }
 
             while (true)
             {
-                if (i >= _t.Count || !SqlKeywords.IsName(_t[i]))
+                if (tokenIndex >= _tokens.Count || !SqlKeywords.IsName(_tokens[tokenIndex]))
                 {
                     throw new QueryRejectedException("Each WITH entry needs a name.");
                 }
 
-                _cteNames.Add(_t[i].Text);
-                i++;
+                _cteNames.Add(_tokens[tokenIndex].Text);
+                tokenIndex++;
 
-                if (i < _t.Count && _t[i].IsSymbol("("))
+                if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsSymbol("("))
                 {
                     throw new QueryRejectedException(
                         "Column lists after a WITH name aren't supported; name the columns inside the query with AS instead.");
                 }
 
-                if (i >= _t.Count || !_t[i].IsWord("AS"))
+                if (tokenIndex >= _tokens.Count || !_tokens[tokenIndex].IsWord("AS"))
                 {
                     throw new QueryRejectedException("Each WITH entry needs AS (SELECT ...).");
                 }
 
-                i++;
-                if (i < _t.Count && _t[i].IsWord("NOT"))
+                tokenIndex++;
+                if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("NOT"))
                 {
-                    i++;
+                    tokenIndex++;
                 }
 
-                if (i < _t.Count && _t[i].IsWord("MATERIALIZED"))
+                if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("MATERIALIZED"))
                 {
-                    i++;
+                    tokenIndex++;
                 }
 
-                if (i + 1 >= _t.Count || !_t[i].IsSymbol("(") || !_t[i + 1].IsWord("SELECT"))
+                if (tokenIndex + 1 >= _tokens.Count || !_tokens[tokenIndex].IsSymbol("(") || !_tokens[tokenIndex + 1].IsWord("SELECT"))
                 {
                     throw new QueryRejectedException("Each WITH entry must hold one SELECT in parentheses.");
                 }
 
-                _cteOpens.Add(i);
-                i = _match[i] + 1;
+                _cteOpens.Add(tokenIndex);
+                tokenIndex = _matchingParenthesis[tokenIndex] + 1;
 
-                if (i < _t.Count && _t[i].IsSymbol(","))
+                if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsSymbol(","))
                 {
-                    i++;
+                    tokenIndex++;
                     continue;
                 }
 
@@ -218,9 +218,9 @@ internal sealed partial class SqlWalker
             }
         }
 
-        _mainIndex = i;
-        _kind = i < _t.Count && _t[i].Kind == SqlTokenKind.Word
-            ? _t[i].Text.ToUpperInvariant() switch
+        _mainIndex = tokenIndex;
+        _kind = tokenIndex < _tokens.Count && _tokens[tokenIndex].Kind == SqlTokenKind.Word
+            ? _tokens[tokenIndex].Text.ToUpperInvariant() switch
             {
                 "SELECT" => StatementKind.Select,
                 "INSERT" => StatementKind.Insert,
@@ -234,36 +234,36 @@ internal sealed partial class SqlWalker
             new("Masque runs one SELECT, INSERT, UPDATE or DELETE statement (optionally after WITH).");
     }
 
-    /// <summary>Handles the token at <paramref name="i"/> and returns the index of the next one to handle.</summary>
-    private int Step(int i)
+    /// <summary>Handles the token at <paramref name="tokenIndex"/> and returns the index of the next one to handle.</summary>
+    private int Step(int tokenIndex)
     {
-        var token = _t[i];
+        var token = _tokens[tokenIndex];
 
-        if (Current.Kind == ScopeKind.Root && i < _mainIndex)
+        if (Current.Kind == ScopeKind.Root && tokenIndex < _mainIndex)
         {
             // The WITH header: its names were read already; only the bodies need walking.
-            return _cteOpens.Contains(i) ? Push(ScopeKind.Cte, i) : i + 1;
+            return _cteOpens.Contains(tokenIndex) ? Push(ScopeKind.Cte, tokenIndex) : tokenIndex + 1;
         }
 
-        if (i == _mainIndex)
+        if (tokenIndex == _mainIndex)
         {
             return _kind switch
             {
-                StatementKind.Insert => StartInsert(i),
-                StatementKind.Update => StartUpdate(i),
-                StatementKind.Delete => StartDelete(i),
-                _ => OnKeyword(i),
+                StatementKind.Insert => StartInsert(tokenIndex),
+                StatementKind.Update => StartUpdate(tokenIndex),
+                StatementKind.Delete => StartDelete(tokenIndex),
+                _ => OnKeyword(tokenIndex),
             };
         }
 
         return token.Kind switch
         {
-            SqlTokenKind.Symbol => OnSymbol(i),
-            SqlTokenKind.Word when !SqlKeywords.IsName(token) => OnKeyword(i),
-            SqlTokenKind.Word or SqlTokenKind.QuotedName => OnName(i),
-            SqlTokenKind.Number => OnNumber(i),
-            SqlTokenKind.String or SqlTokenKind.Parameter => OnValue(i),
-            _ => i + 1,
+            SqlTokenKind.Symbol => OnSymbol(tokenIndex),
+            SqlTokenKind.Word when !SqlKeywords.IsName(token) => OnKeyword(tokenIndex),
+            SqlTokenKind.Word or SqlTokenKind.QuotedName => OnName(tokenIndex),
+            SqlTokenKind.Number => OnNumber(tokenIndex),
+            SqlTokenKind.String or SqlTokenKind.Parameter => OnValue(tokenIndex),
+            _ => tokenIndex + 1,
         };
     }
 
@@ -272,7 +272,7 @@ internal sealed partial class SqlWalker
     /// values from: an UPDATE's SET clause, an INSERT's VALUES, or the select list of a query whose rows are written.
     /// A value already recorded with its masked column's type keeps that entry.
     /// </summary>
-    private int OnValue(int i)
+    private int OnValue(int tokenIndex)
     {
         var query = Current;
         while (!query.IsQuery && query.Parent is not null)
@@ -285,16 +285,16 @@ internal sealed partial class SqlWalker
 
         if (isWritten)
         {
-            RecordWritten(i, type: null);
+            RecordWritten(tokenIndex, type: null);
         }
 
-        return i + 1;
+        return tokenIndex + 1;
     }
 
-    /// <summary>Records the literal or named parameter at <paramref name="i"/> as a written value; positional <c>?</c> is skipped.</summary>
-    private void RecordWritten(int i, SensitiveDataType? type)
+    /// <summary>Records the literal or named parameter at <paramref name="tokenIndex"/> as a written value; positional <c>?</c> is skipped.</summary>
+    private void RecordWritten(int tokenIndex, SensitiveDataType? type)
     {
-        var token = _t[i];
+        var token = _tokens[tokenIndex];
         var kind = token.Kind switch
         {
             SqlTokenKind.String => TokenFilterKind.Literal,
@@ -304,36 +304,36 @@ internal sealed partial class SqlWalker
 
         if (kind is not null)
         {
-            _written.TryAdd(i, new WrittenValue(token.Text, kind.Value, type, token.Start, token.Length));
+            _written.TryAdd(tokenIndex, new WrittenValue(token.Text, kind.Value, type, token.Start, token.Length));
         }
     }
 
     private Scope Current => _scopes.Peek();
 
-    private int StartInsert(int i)
+    private int StartInsert(int tokenIndex)
     {
-        var k = i + 1;
-        if (k < _t.Count && _t[k].IsWord("OR"))
+        var position = tokenIndex + 1;
+        if (position < _tokens.Count && _tokens[position].IsWord("OR"))
         {
             throw new QueryRejectedException("INSERT OR ... isn't allowed: it can replace or change existing rows.");
         }
 
-        if (k < _t.Count && _t[k].IsWord("INTO"))
+        if (position < _tokens.Count && _tokens[position].IsWord("INTO"))
         {
-            k++;
+            position++;
         }
 
-        var end = ReadTableName(k, "INSERT");
-        _tables.Add(ToTable(k, end));
-        k = end + 1;
+        var end = ReadTableName(position, "INSERT");
+        _tables.Add(ToTable(position, end));
+        position = end + 1;
 
-        if (k < _t.Count && _t[k].IsSymbol("("))
+        if (position < _tokens.Count && _tokens[position].IsSymbol("("))
         {
             _insertColumns = [];
-            for (var j = k + 1; j < _match[k]; j++)
+            for (var columnTokenIndex = position + 1; columnTokenIndex < _matchingParenthesis[position]; columnTokenIndex++)
             {
-                var isName = (j - k) % 2 == 1;
-                var expected = isName ? SqlKeywords.IsName(_t[j]) : _t[j].IsSymbol(",");
+                var isName = (columnTokenIndex - position) % 2 == 1;
+                var expected = isName ? SqlKeywords.IsName(_tokens[columnTokenIndex]) : _tokens[columnTokenIndex].IsSymbol(",");
                 if (!expected)
                 {
                     throw new QueryRejectedException("An INSERT column list may hold only column names.");
@@ -341,70 +341,70 @@ internal sealed partial class SqlWalker
 
                 if (isName)
                 {
-                    _insertColumns.Add((_t[j].Text, _masked.TryGetValue(_t[j].Text, out var type) ? type : null));
+                    _insertColumns.Add((_tokens[columnTokenIndex].Text, _maskedColumns.TryGetValue(_tokens[columnTokenIndex].Text, out var type) ? type : null));
                 }
             }
 
-            k = _match[k] + 1;
+            position = _matchingParenthesis[position] + 1;
         }
 
         Current.InWriteSource = true;
         Current.Clause = Clause.InsertSource;
 
-        if (k + 1 < _t.Count && _t[k].IsWord("DEFAULT") && _t[k + 1].IsWord("VALUES"))
+        if (position + 1 < _tokens.Count && _tokens[position].IsWord("DEFAULT") && _tokens[position + 1].IsWord("VALUES"))
         {
-            return k + 2;
+            return position + 2;
         }
 
-        if (k >= _t.Count || !(_t[k].IsWord("VALUES") || _t[k].IsWord("SELECT")))
+        if (position >= _tokens.Count || !(_tokens[position].IsWord("VALUES") || _tokens[position].IsWord("SELECT")))
         {
             throw new QueryRejectedException("INSERT needs VALUES (...) or a SELECT after its table and columns.");
         }
 
-        return k;
+        return position;
     }
 
-    private int StartUpdate(int i)
+    private int StartUpdate(int tokenIndex)
     {
-        var k = i + 1;
-        if (k < _t.Count && _t[k].IsWord("OR"))
+        var position = tokenIndex + 1;
+        if (position < _tokens.Count && _tokens[position].IsWord("OR"))
         {
             throw new QueryRejectedException("UPDATE OR ... isn't allowed: it can replace rows.");
         }
 
-        k = SkipTop(k);
-        var end = ReadTableName(k, "UPDATE");
-        _writeTarget = ToTable(k, end);
-        k = SkipHint(SkipAlias(end + 1));
+        position = SkipTop(position);
+        var end = ReadTableName(position, "UPDATE");
+        _writeTarget = ToTable(position, end);
+        position = SkipHint(SkipAlias(end + 1));
 
-        if (k >= _t.Count || !_t[k].IsWord("SET"))
+        if (position >= _tokens.Count || !_tokens[position].IsWord("SET"))
         {
             throw new QueryRejectedException("UPDATE needs SET after its table.");
         }
 
         Current.Clause = Clause.Set;
-        Current.ItemStart = k + 1;
-        return k + 1;
+        Current.ItemStart = position + 1;
+        return position + 1;
     }
 
-    private int StartDelete(int i)
+    private int StartDelete(int tokenIndex)
     {
-        var k = SkipTop(i + 1);
-        if (k < _t.Count && _t[k].IsWord("FROM"))
+        var position = SkipTop(tokenIndex + 1);
+        if (position < _tokens.Count && _tokens[position].IsWord("FROM"))
         {
-            return k;
+            return position;
         }
 
         // SQL Server's DELETE alias FROM table alias ... names the target before FROM.
-        var end = ReadTableName(k, "DELETE");
-        _writeTarget = ToTable(k, end);
+        var end = ReadTableName(position, "DELETE");
+        _writeTarget = ToTable(position, end);
         return end + 1;
     }
 
-    private int OnKeyword(int i)
+    private int OnKeyword(int tokenIndex)
     {
         var scope = Current;
-        var word = _t[i].Text.ToUpperInvariant();
+        var word = _tokens[tokenIndex].Text.ToUpperInvariant();
 
         switch (word)
         {
@@ -417,7 +417,7 @@ internal sealed partial class SqlWalker
 
                 scope.HasSelect = true;
                 scope.Clause = Clause.Select;
-                scope.ItemStart = SkipSelectModifiers(i + 1);
+                scope.ItemStart = SkipSelectModifiers(tokenIndex + 1);
                 return scope.ItemStart;
 
             case "FROM":
@@ -425,51 +425,51 @@ internal sealed partial class SqlWalker
             case "APPLY":
                 RequireQueryScope(scope, word);
                 scope.Clause = Clause.From;
-                return ReadTableSource(i + 1);
+                return ReadTableSource(tokenIndex + 1);
 
             case "USING":
                 RequireQueryScope(scope, word);
-                return SkipUsingList(i + 1);
+                return SkipUsingList(tokenIndex + 1);
 
             case "ON":
-                return SetClause(scope, word, Clause.On, i + 1);
+                return SetClause(scope, word, Clause.On, tokenIndex + 1);
 
             case "WHERE":
-                return SetClause(scope, word, Clause.Where, i + 1);
+                return SetClause(scope, word, Clause.Where, tokenIndex + 1);
 
             case "HAVING":
-                return SetClause(scope, word, Clause.Having, i + 1);
+                return SetClause(scope, word, Clause.Having, tokenIndex + 1);
 
             case "GROUP":
-                RequireBy(i, word);
-                return SetClause(scope, word, Clause.GroupBy, i + 2);
+                RequireBy(tokenIndex, word);
+                return SetClause(scope, word, Clause.GroupBy, tokenIndex + 2);
 
             case "ORDER":
             case "PARTITION":
-                RequireBy(i, word);
+                RequireBy(tokenIndex, word);
                 if (scope.Kind is not (ScopeKind.Window or ScopeKind.Function))
                 {
                     RequireQueryScope(scope, word);
                 }
 
                 scope.Clause = Clause.OrderBy;
-                return i + 2;
+                return tokenIndex + 2;
 
             case "WINDOW":
-                return SetClause(scope, word, Clause.OrderBy, i + 1);
+                return SetClause(scope, word, Clause.OrderBy, tokenIndex + 1);
 
             case "LIMIT":
             case "OFFSET":
             case "FETCH":
-                return SetClause(scope, word, Clause.Limit, i + 1);
+                return SetClause(scope, word, Clause.Limit, tokenIndex + 1);
 
             case "WHEN":
                 scope.Effective.InWhen = true;
-                return i + 1;
+                return tokenIndex + 1;
 
             case "THEN":
                 scope.Effective.InWhen = false;
-                return i + 1;
+                return tokenIndex + 1;
 
             case "VALUES":
                 if (scope.Kind != ScopeKind.Root || scope.Clause != Clause.InsertSource)
@@ -478,7 +478,7 @@ internal sealed partial class SqlWalker
                 }
 
                 scope.Clause = Clause.Values;
-                return i + 1;
+                return tokenIndex + 1;
 
             case "SET":
                 throw new QueryRejectedException("SET is only allowed in an UPDATE's SET clause.");
@@ -495,31 +495,31 @@ internal sealed partial class SqlWalker
                 throw new QueryRejectedException("Send one statement at a time; the query contains more than one.");
 
             default:
-                return i + 1;
+                return tokenIndex + 1;
         }
     }
 
-    private int OnSymbol(int i)
+    private int OnSymbol(int tokenIndex)
     {
         var scope = Current;
 
-        switch (_t[i].Text)
+        switch (_tokens[tokenIndex].Text)
         {
             case "(":
-                return OpenParenthesis(i);
+                return OpenParenthesis(tokenIndex);
 
             case ")":
                 _scopes.Pop();
-                return scope.Kind == ScopeKind.Derived ? SkipAlias(i + 1) : i + 1;
+                return scope.Kind == ScopeKind.Derived ? SkipAlias(tokenIndex + 1) : tokenIndex + 1;
 
             case "," when scope.IsQuery && scope.Clause == Clause.From:
-                return ReadTableSource(i + 1);
+                return ReadTableSource(tokenIndex + 1);
 
             case "," when scope.IsQuery && scope.Clause is Clause.Select or Clause.Set:
-                scope.ItemStart = i + 1;
-                return i + 1;
+                scope.ItemStart = tokenIndex + 1;
+                return tokenIndex + 1;
 
-            case "*" when scope.IsQuery && scope.Clause == Clause.Select && (i == scope.ItemStart || _t[i - 1].IsSymbol(".")):
+            case "*" when scope.IsQuery && scope.Clause == Clause.Select && (tokenIndex == scope.ItemStart || _tokens[tokenIndex - 1].IsSymbol(".")):
                 if (scope.InWriteSource)
                 {
                     throw new QueryRejectedException(
@@ -527,33 +527,33 @@ internal sealed partial class SqlWalker
                 }
 
                 scope.SelectsStarOrMasked = true;
-                return i + 1;
+                return tokenIndex + 1;
 
             default:
-                return i + 1;
+                return tokenIndex + 1;
         }
     }
 
     /// <summary>Refuses ORDER BY a column position when the select list holds * or a masked column.</summary>
-    private int OnNumber(int i)
+    private int OnNumber(int tokenIndex)
     {
         var scope = Current;
         if (scope.IsQuery && scope.Clause == Clause.OrderBy && scope.SelectsStarOrMasked
-            && (_t[i - 1].IsWord("BY") || _t[i - 1].IsSymbol(",")))
+            && (_tokens[tokenIndex - 1].IsWord("BY") || _tokens[tokenIndex - 1].IsSymbol(",")))
         {
             throw new QueryRejectedException(
                 "ORDER BY a column number isn't allowed when the query returns * or a masked column: sorting on a masked " +
                 "column reveals its values. Order by an unmasked column's name instead.");
         }
 
-        return i + 1;
+        return tokenIndex + 1;
     }
 
     /// <summary>Opens a scope for a parenthesis, judging what it holds from its neighbours.</summary>
-    private int OpenParenthesis(int i)
+    private int OpenParenthesis(int tokenIndex)
     {
-        var previous = i > 0 ? _t[i - 1] : SqlToken.None;
-        var next = i + 1 < _t.Count ? _t[i + 1] : SqlToken.None;
+        var previous = tokenIndex > 0 ? _tokens[tokenIndex - 1] : SqlToken.None;
+        var next = tokenIndex + 1 < _tokens.Count ? _tokens[tokenIndex + 1] : SqlToken.None;
 
         if (next.IsWord("WITH"))
         {
@@ -569,10 +569,10 @@ internal sealed partial class SqlWalker
 
         if (kind == ScopeKind.ValuesRow && _insertColumns is not null)
         {
-            CheckValuesRow(i);
+            CheckValuesRow(tokenIndex);
         }
 
-        return Push(kind, i, kind == ScopeKind.Function ? previous.Text : null);
+        return Push(kind, tokenIndex, kind == ScopeKind.Function ? previous.Text : null);
     }
 
     private int Push(ScopeKind kind, int open, string? functionName = null)
@@ -591,43 +591,43 @@ internal sealed partial class SqlWalker
     // ---- Tables, aliases and hints ----
 
     /// <summary>Reads a table (with alias and hint) or opens a subquery at a FROM/JOIN position.</summary>
-    private int ReadTableSource(int i)
+    private int ReadTableSource(int tokenIndex)
     {
-        if (i < _t.Count && _t[i].IsSymbol("("))
+        if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsSymbol("("))
         {
-            if (i + 1 < _t.Count && _t[i + 1].IsWord("SELECT"))
+            if (tokenIndex + 1 < _tokens.Count && _tokens[tokenIndex + 1].IsWord("SELECT"))
             {
-                return Push(ScopeKind.Derived, i);
+                return Push(ScopeKind.Derived, tokenIndex);
             }
 
             throw new QueryRejectedException("Only a subquery (SELECT ...) may appear in parentheses after FROM or JOIN.");
         }
 
-        var end = ReadTableName(i, "FROM or JOIN");
-        if (end + 1 < _t.Count && _t[end + 1].IsSymbol("("))
+        var end = ReadTableName(tokenIndex, "FROM or JOIN");
+        if (end + 1 < _tokens.Count && _tokens[end + 1].IsSymbol("("))
         {
             throw new QueryRejectedException(
                 "Table-valued functions aren't allowed after FROM or JOIN: they can read files or other sources Masque can't trace.");
         }
 
-        if (!(end == i && _cteNames.Contains(_t[i].Text)))
+        if (!(end == tokenIndex && _cteNames.Contains(_tokens[tokenIndex].Text)))
         {
-            _tables.Add(ToTable(i, end));
+            _tables.Add(ToTable(tokenIndex, end));
         }
 
         return SkipHint(SkipAlias(end + 1));
     }
 
     /// <summary>Reads a table name of one or two parts and returns its last token's index.</summary>
-    private int ReadTableName(int i, string after)
+    private int ReadTableName(int tokenIndex, string after)
     {
-        if (i >= _t.Count || !SqlKeywords.IsName(_t[i]))
+        if (tokenIndex >= _tokens.Count || !SqlKeywords.IsName(_tokens[tokenIndex]))
         {
             throw new QueryRejectedException($"Expected a table name after {after}.");
         }
 
-        var end = ChainEnd(_t, i);
-        if (end - i > 2)
+        var end = ChainEnd(_tokens, tokenIndex);
+        if (end - tokenIndex > 2)
         {
             throw new QueryRejectedException(
                 "Names with a database or server part aren't allowed: Masque queries one database. Use schema.table or table.");
@@ -637,76 +637,76 @@ internal sealed partial class SqlWalker
     }
 
     private TableReference ToTable(int start, int end) =>
-        end == start ? new TableReference(null, _t[start].Text) : new TableReference(_t[start].Text, _t[end].Text);
+        end == start ? new TableReference(null, _tokens[start].Text) : new TableReference(_tokens[start].Text, _tokens[end].Text);
 
     /// <summary>Skips an alias (<c>AS name</c> or <c>name</c>) and refuses a column list after it.</summary>
-    private int SkipAlias(int k)
+    private int SkipAlias(int tokenIndex)
     {
-        if (k < _t.Count && _t[k].IsWord("AS"))
+        if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("AS"))
         {
-            if (k + 1 >= _t.Count || !SqlKeywords.IsName(_t[k + 1]))
+            if (tokenIndex + 1 >= _tokens.Count || !SqlKeywords.IsName(_tokens[tokenIndex + 1]))
             {
                 throw new QueryRejectedException("AS needs a name after it.");
             }
 
-            _aliases.Add(_t[k + 1].Text);
-            k += 2;
+            _aliases.Add(_tokens[tokenIndex + 1].Text);
+            tokenIndex += 2;
         }
-        else if (k < _t.Count && SqlKeywords.IsName(_t[k]))
+        else if (tokenIndex < _tokens.Count && SqlKeywords.IsName(_tokens[tokenIndex]))
         {
-            _aliases.Add(_t[k].Text);
-            k++;
+            _aliases.Add(_tokens[tokenIndex].Text);
+            tokenIndex++;
         }
 
-        if (k < _t.Count && _t[k].IsSymbol("("))
+        if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsSymbol("("))
         {
             throw new QueryRejectedException(
                 "Column lists after an alias aren't supported; name the columns inside the subquery with AS instead.");
         }
 
-        return k;
+        return tokenIndex;
     }
 
     /// <summary>Skips a SQL Server table hint such as <c>WITH (NOLOCK)</c>; hints don't read data.</summary>
-    private int SkipHint(int k) =>
-        k + 1 < _t.Count && _t[k].IsWord("WITH") && _t[k + 1].IsSymbol("(") ? _match[k + 1] + 1 : k;
+    private int SkipHint(int tokenIndex) =>
+        tokenIndex + 1 < _tokens.Count && _tokens[tokenIndex].IsWord("WITH") && _tokens[tokenIndex + 1].IsSymbol("(") ? _matchingParenthesis[tokenIndex + 1] + 1 : tokenIndex;
 
     /// <summary>Skips <c>TOP n</c>, <c>TOP (n)</c> and <c>PERCENT</c>.</summary>
-    private int SkipTop(int k)
+    private int SkipTop(int tokenIndex)
     {
-        if (k >= _t.Count || !_t[k].IsWord("TOP"))
+        if (tokenIndex >= _tokens.Count || !_tokens[tokenIndex].IsWord("TOP"))
         {
-            return k;
+            return tokenIndex;
         }
 
-        k++;
-        if (k < _t.Count && _t[k].IsSymbol("("))
+        tokenIndex++;
+        if (tokenIndex < _tokens.Count && _tokens[tokenIndex].IsSymbol("("))
         {
-            k = _match[k] + 1;
+            tokenIndex = _matchingParenthesis[tokenIndex] + 1;
         }
-        else if (k < _t.Count && _t[k].Kind is SqlTokenKind.Number or SqlTokenKind.Parameter)
+        else if (tokenIndex < _tokens.Count && _tokens[tokenIndex].Kind is SqlTokenKind.Number or SqlTokenKind.Parameter)
         {
-            k++;
+            tokenIndex++;
         }
 
-        return k < _t.Count && _t[k].IsWord("PERCENT") ? k + 1 : k;
+        return tokenIndex < _tokens.Count && _tokens[tokenIndex].IsWord("PERCENT") ? tokenIndex + 1 : tokenIndex;
     }
 
     /// <summary>Skips DISTINCT, ALL and TOP ... [WITH TIES] at the start of a select list.</summary>
-    private int SkipSelectModifiers(int k)
+    private int SkipSelectModifiers(int tokenIndex)
     {
-        while (k < _t.Count)
+        while (tokenIndex < _tokens.Count)
         {
-            if (_t[k].IsWord("DISTINCT") || _t[k].IsWord("ALL"))
+            if (_tokens[tokenIndex].IsWord("DISTINCT") || _tokens[tokenIndex].IsWord("ALL"))
             {
-                k++;
+                tokenIndex++;
             }
-            else if (_t[k].IsWord("TOP"))
+            else if (_tokens[tokenIndex].IsWord("TOP"))
             {
-                k = SkipTop(k);
-                if (k + 1 < _t.Count && _t[k].IsWord("WITH") && _t[k + 1].IsWord("TIES"))
+                tokenIndex = SkipTop(tokenIndex);
+                if (tokenIndex + 1 < _tokens.Count && _tokens[tokenIndex].IsWord("WITH") && _tokens[tokenIndex + 1].IsWord("TIES"))
                 {
-                    k += 2;
+                    tokenIndex += 2;
                 }
             }
             else
@@ -715,26 +715,26 @@ internal sealed partial class SqlWalker
             }
         }
 
-        return k;
+        return tokenIndex;
     }
 
     /// <summary>Checks a <c>USING (a, b)</c> join list, which may not name a masked column.</summary>
-    private int SkipUsingList(int i)
+    private int SkipUsingList(int tokenIndex)
     {
-        if (i >= _t.Count || !_t[i].IsSymbol("("))
+        if (tokenIndex >= _tokens.Count || !_tokens[tokenIndex].IsSymbol("("))
         {
             throw new QueryRejectedException("USING needs a list of columns in parentheses.");
         }
 
-        for (var j = i + 1; j < _match[i]; j++)
+        for (var listTokenIndex = tokenIndex + 1; listTokenIndex < _matchingParenthesis[tokenIndex]; listTokenIndex++)
         {
-            if (_masked.ContainsKey(_t[j].Text) && SqlKeywords.IsName(_t[j]))
+            if (_maskedColumns.ContainsKey(_tokens[listTokenIndex].Text) && SqlKeywords.IsName(_tokens[listTokenIndex]))
             {
-                throw Refuse(_t[j].Text, "can't be joined with USING (it merges the column from both tables); write ON a.col = b.col instead");
+                throw Refuse(_tokens[listTokenIndex].Text, "can't be joined with USING (it merges the column from both tables); write ON a.col = b.col instead");
             }
         }
 
-        return _match[i] + 1;
+        return _matchingParenthesis[tokenIndex] + 1;
     }
 
     // ---- Helpers ----
@@ -754,18 +754,18 @@ internal sealed partial class SqlWalker
         }
     }
 
-    private void RequireBy(int i, string word)
+    private void RequireBy(int tokenIndex, string word)
     {
-        if (i + 1 >= _t.Count || !_t[i + 1].IsWord("BY"))
+        if (tokenIndex + 1 >= _tokens.Count || !_tokens[tokenIndex + 1].IsWord("BY"))
         {
             throw new QueryRejectedException($"{word} must be followed by BY.");
         }
     }
 
-    /// <summary>The last index of a dotted name such as <c>dbo.People</c> or <c>[p].[SSN]</c> starting at <paramref name="i"/>.</summary>
-    private static int ChainEnd(List<SqlToken> tokens, int i)
+    /// <summary>The last index of a dotted name such as <c>dbo.People</c> or <c>[p].[SSN]</c> starting at <paramref name="tokenIndex"/>.</summary>
+    private static int ChainEnd(List<SqlToken> tokens, int tokenIndex)
     {
-        var end = i;
+        var end = tokenIndex;
         while (end + 2 < tokens.Count && tokens[end + 1].IsSymbol(".")
             && tokens[end + 2].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName)
         {
@@ -778,12 +778,12 @@ internal sealed partial class SqlWalker
     /// <summary>Pairs each parenthesis with its partner; refuses unbalanced ones.</summary>
     private static int[] MatchParentheses(List<SqlToken> tokens)
     {
-        var match = new int[tokens.Count];
+        var matchingParenthesis = new int[tokens.Count];
         var open = new Stack<int>();
 
         for (var i = 0; i < tokens.Count; i++)
         {
-            match[i] = -1;
+            matchingParenthesis[i] = -1;
             if (tokens[i].IsSymbol("("))
             {
                 open.Push(i);
@@ -796,12 +796,12 @@ internal sealed partial class SqlWalker
                 }
 
                 var start = open.Pop();
-                match[start] = i;
-                match[i] = start;
+                matchingParenthesis[start] = i;
+                matchingParenthesis[i] = start;
             }
         }
 
-        return open.Count == 0 ? match : throw Unbalanced();
+        return open.Count == 0 ? matchingParenthesis : throw Unbalanced();
 
         static QueryRejectedException Unbalanced() => new("The query's parentheses don't balance.");
     }

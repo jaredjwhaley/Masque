@@ -14,7 +14,7 @@ public sealed class RedactRule(SensitiveDataType category) : ITokenRule
     public TokenRuleKind Kind => TokenRuleKind.Vaulted;
 
     /// <inheritdoc />
-    public string Normalize(string raw) => raw.Trim();
+    public string Normalize(string rawValue) => rawValue.Trim();
 
     /// <inheritdoc />
     public string CreateToken(string normalized, IRandomSource random, int attempt) =>

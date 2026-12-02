@@ -73,7 +73,7 @@ internal static class ReadBackCheck
     private static string? Cell(IReadOnlyList<string?> row, int column) =>
         column < row.Count && !string.IsNullOrEmpty(row[column]) ? row[column] : null;
 
-    /// <summary>The refusal. <paramref name="where"/> holds sheet names, headers, positions and counts only.</summary>
-    private static TableFileException Refused(string name, string where) =>
-        new($"Masque checked the new {name} before saving and it didn't read back as intended ({where}). Nothing was saved; make this change in Excel.");
+    /// <summary>The refusal. <paramref name="location"/> holds sheet names, headers, positions and counts only.</summary>
+    private static TableFileException Refused(string name, string location) =>
+        new($"Masque checked the new {name} before saving and it didn't read back as intended ({location}). Nothing was saved; make this change in Excel.");
 }

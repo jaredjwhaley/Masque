@@ -111,16 +111,16 @@ public sealed class MaskingDbCommand : DbCommand
     /// <inheritdoc />
     public override int ExecuteNonQuery()
     {
-        var (prepared, connection) = Begin();
-        using (prepared)
+        var (preparedCommand, connection) = Begin();
+        using (preparedCommand)
         {
             try
             {
                 return _inner.ExecuteNonQuery();
             }
-            catch (DbException ex)
+            catch (DbException exception)
             {
-                throw connection.Session.Dialect.Describe(ex);
+                throw connection.Session.Dialect.Describe(exception);
             }
         }
     }
@@ -128,16 +128,16 @@ public sealed class MaskingDbCommand : DbCommand
     /// <inheritdoc />
     public override async Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
     {
-        var (prepared, connection) = Begin();
-        using (prepared)
+        var (preparedCommand, connection) = Begin();
+        using (preparedCommand)
         {
             try
             {
                 return await _inner.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (DbException ex)
+            catch (DbException exception)
             {
-                throw connection.Session.Dialect.Describe(ex);
+                throw connection.Session.Dialect.Describe(exception);
             }
         }
     }
@@ -163,49 +163,49 @@ public sealed class MaskingDbCommand : DbCommand
     /// <inheritdoc />
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {
-        var (prepared, connection) = Begin();
+        var (preparedCommand, connection) = Begin();
         DbDataReader reader;
         try
         {
             reader = _inner.ExecuteReader(behavior | connection.Session.Dialect.LineageBehavior);
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            prepared.Dispose();
-            throw connection.Session.Dialect.Describe(ex);
+            preparedCommand.Dispose();
+            throw connection.Session.Dialect.Describe(exception);
         }
         catch
         {
-            prepared.Dispose();
+            preparedCommand.Dispose();
             throw;
         }
 
-        prepared.EndWrites();
-        return connection.Gate.WrapReader(reader, prepared);
+        preparedCommand.EndWrites();
+        return connection.Gate.WrapReader(reader, preparedCommand);
     }
 
     /// <inheritdoc />
     protected override async Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
     {
-        var (prepared, connection) = Begin();
+        var (preparedCommand, connection) = Begin();
         DbDataReader reader;
         try
         {
             reader = await _inner.ExecuteReaderAsync(behavior | connection.Session.Dialect.LineageBehavior, cancellationToken).ConfigureAwait(false);
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            prepared.Dispose();
-            throw connection.Session.Dialect.Describe(ex);
+            preparedCommand.Dispose();
+            throw connection.Session.Dialect.Describe(exception);
         }
         catch
         {
-            prepared.Dispose();
+            preparedCommand.Dispose();
             throw;
         }
 
-        prepared.EndWrites();
-        return connection.Gate.WrapReader(reader, prepared);
+        preparedCommand.EndWrites();
+        return connection.Gate.WrapReader(reader, preparedCommand);
     }
 
     /// <inheritdoc />

@@ -108,12 +108,12 @@ public sealed class MasqueToolServiceTests : IDisposable
         sheet.Cell("C1").Value = "PayDate";
         sheet.Cell("D1").Value = "Hours";
         (string Name, string Ssn, int Hours)[] rows = [(PayrollName, PayrollSsn, 40), ("Bo Yen", "900-22-2222", 32), ("Cy Xu", "900-33-3333", 38)];
-        for (var r = 0; r < rows.Length; r++)
+        for (var rowIndex = 0; rowIndex < rows.Length; rowIndex++)
         {
-            sheet.Cell(r + 2, 1).Value = rows[r].Name;
-            sheet.Cell(r + 2, 2).Value = rows[r].Ssn;
-            sheet.Cell(r + 2, 3).Value = new DateTime(2026, 11, 20);
-            sheet.Cell(r + 2, 4).Value = rows[r].Hours;
+            sheet.Cell(rowIndex + 2, 1).Value = rows[rowIndex].Name;
+            sheet.Cell(rowIndex + 2, 2).Value = rows[rowIndex].Ssn;
+            sheet.Cell(rowIndex + 2, 3).Value = new DateTime(2026, 11, 20);
+            sheet.Cell(rowIndex + 2, 4).Value = rows[rowIndex].Hours;
         }
 
         sheet.Range("C2:C4").Style.NumberFormat.Format = "mm/dd/yyyy";
@@ -133,8 +133,8 @@ public sealed class MasqueToolServiceTests : IDisposable
     /// <summary>A SQLite database named "clinic" in sources.json, with one synthetic patient.</summary>
     private void ClinicSource()
     {
-        var dbPath = Path.Combine(_data, "clinic.db");
-        using (var connection = new SqliteConnection($"Data Source={dbPath};Pooling=false"))
+        var databasePath = Path.Combine(_data, "clinic.db");
+        using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=false"))
         {
             connection.Open();
             using var command = connection.CreateCommand();
@@ -146,7 +146,7 @@ public sealed class MasqueToolServiceTests : IDisposable
 
         File.WriteAllText(Path.Combine(_folder, "sources.json"), JsonSerializer.Serialize(new
         {
-            sources = new Dictionary<string, object> { ["clinic"] = new { type = "sqlite", path = dbPath } },
+            sources = new Dictionary<string, object> { ["clinic"] = new { type = "sqlite", path = databasePath } },
         }));
     }
 
@@ -162,7 +162,7 @@ public sealed class MasqueToolServiceTests : IDisposable
             foreach (var column in json["columns"]!.AsArray())
             {
                 var header = column!["header"]!.GetValue<string>();
-                foreach (var (overrideHeader, category) in overrides.Where(o => o.Header.Equals(header, StringComparison.OrdinalIgnoreCase)))
+                foreach (var (overrideHeader, category) in overrides.Where(entry => entry.Header.Equals(header, StringComparison.OrdinalIgnoreCase)))
                 {
                     column["category"] = category.ToString();
                 }
@@ -181,7 +181,7 @@ public sealed class MasqueToolServiceTests : IDisposable
     }
 
     /// <summary>The last Markdown table row of a reply.</summary>
-    private static string LastRow(ToolReply reply) => reply.Text.Split('\n').Last(l => l.StartsWith('|')).Trim();
+    private static string LastRow(ToolReply reply) => reply.Text.Split('\n').Last(line => line.StartsWith('|')).Trim();
 
     private static void ShouldHoldNoRealValues(ToolReply reply)
     {

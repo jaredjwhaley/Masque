@@ -16,20 +16,20 @@ internal sealed class TableReviewer(ConfigStore store, ConfigProposer proposer)
     /// <summary>How many rows are sampled to propose a config for a new table shape.</summary>
     public const int SampleRows = 500;
 
-    /// <summary>Returns the table's reviewed config, or adds it to <paramref name="pending"/> when a person must review it.</summary>
+    /// <summary>Returns the table's reviewed config, or adds it to <paramref name="pendingConfigs"/> when a person must review it.</summary>
     /// <param name="session">The connection the table is in.</param>
     /// <param name="table">A table the database lists.</param>
-    /// <param name="pending">Collects configs still waiting for review.</param>
+    /// <param name="pendingConfigs">Collects configs still waiting for review.</param>
     /// <returns>The reviewed config, or <see langword="null"/> when it is pending.</returns>
-    public MaskConfig? Reviewed(MasqueSession session, TableReference table, List<TableConfig> pending)
+    public MaskConfig? Reviewed(MasqueSession session, TableReference table, List<TableConfig> pendingConfigs)
     {
-        var loaded = Load(session, table);
-        if (loaded.Config.ReviewedByPerson)
+        var loadedConfig = Load(session, table);
+        if (loadedConfig.Config.ReviewedByPerson)
         {
-            return loaded.Config;
+            return loadedConfig.Config;
         }
 
-        pending.Add(loaded);
+        pendingConfigs.Add(loadedConfig);
         return null;
     }
 
@@ -88,9 +88,9 @@ internal sealed class TableReviewer(ConfigStore store, ConfigProposer proposer)
             using var reader = command.ExecuteReader();
             return read(reader);
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw session.Dialect.Describe(ex);
+            throw session.Dialect.Describe(exception);
         }
     }
 }

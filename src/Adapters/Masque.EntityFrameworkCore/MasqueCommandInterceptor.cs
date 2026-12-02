@@ -64,14 +64,14 @@ internal sealed class MasqueCommandInterceptor(MasqueEfSessions sessions) : DbCo
             return result;
         }
 
-        using var prepared = Prepare(command);
+        using var preparedCommand = Prepare(command);
         try
         {
             return InterceptionResult<int>.SuppressWithResult(command.ExecuteNonQuery());
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw prepared.Session.Dialect.Describe(ex);
+            throw preparedCommand.Session.Dialect.Describe(exception);
         }
     }
 
@@ -84,14 +84,14 @@ internal sealed class MasqueCommandInterceptor(MasqueEfSessions sessions) : DbCo
             return result;
         }
 
-        using var prepared = Prepare(command);
+        using var preparedCommand = Prepare(command);
         try
         {
             return InterceptionResult<int>.SuppressWithResult(await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false));
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            throw prepared.Session.Dialect.Describe(ex);
+            throw preparedCommand.Session.Dialect.Describe(exception);
         }
     }
 
@@ -119,49 +119,49 @@ internal sealed class MasqueCommandInterceptor(MasqueEfSessions sessions) : DbCo
     /// <summary>Checks the command and runs it, returning a masking reader that owns the prepared command.</summary>
     private DbDataReader ExecuteReader(DbCommand command)
     {
-        var prepared = Prepare(command);
+        var preparedCommand = Prepare(command);
         DbDataReader reader;
         try
         {
-            reader = command.ExecuteReader(prepared.Session.Dialect.LineageBehavior);
+            reader = command.ExecuteReader(preparedCommand.Session.Dialect.LineageBehavior);
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            prepared.Dispose();
-            throw prepared.Session.Dialect.Describe(ex);
+            preparedCommand.Dispose();
+            throw preparedCommand.Session.Dialect.Describe(exception);
         }
         catch
         {
-            prepared.Dispose();
+            preparedCommand.Dispose();
             throw;
         }
 
-        prepared.EndWrites();
-        return sessions.Gate.WrapReader(reader, prepared);
+        preparedCommand.EndWrites();
+        return sessions.Gate.WrapReader(reader, preparedCommand);
     }
 
     /// <summary>Checks the command and runs it asynchronously, returning a masking reader that owns the prepared command.</summary>
     private async Task<DbDataReader> ExecuteReaderAsync(DbCommand command, CancellationToken cancellationToken)
     {
-        var prepared = Prepare(command);
+        var preparedCommand = Prepare(command);
         DbDataReader reader;
         try
         {
-            reader = await command.ExecuteReaderAsync(prepared.Session.Dialect.LineageBehavior, cancellationToken).ConfigureAwait(false);
+            reader = await command.ExecuteReaderAsync(preparedCommand.Session.Dialect.LineageBehavior, cancellationToken).ConfigureAwait(false);
         }
-        catch (DbException ex)
+        catch (DbException exception)
         {
-            prepared.Dispose();
-            throw prepared.Session.Dialect.Describe(ex);
+            preparedCommand.Dispose();
+            throw preparedCommand.Session.Dialect.Describe(exception);
         }
         catch
         {
-            prepared.Dispose();
+            preparedCommand.Dispose();
             throw;
         }
 
-        prepared.EndWrites();
-        return sessions.Gate.WrapReader(reader, prepared);
+        preparedCommand.EndWrites();
+        return sessions.Gate.WrapReader(reader, preparedCommand);
     }
 
     /// <summary>

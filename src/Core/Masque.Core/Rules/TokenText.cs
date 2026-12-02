@@ -11,11 +11,11 @@ internal static class TokenText
     public static string KeepDigits(string value)
     {
         var builder = new StringBuilder(value.Length);
-        foreach (var c in value)
+        foreach (var character in value)
         {
-            if (char.IsAsciiDigit(c))
+            if (char.IsAsciiDigit(character))
             {
-                builder.Append(c);
+                builder.Append(character);
             }
         }
 

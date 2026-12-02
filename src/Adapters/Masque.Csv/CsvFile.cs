@@ -17,16 +17,16 @@ public sealed class CsvFile : ITableFile
     private readonly string _delimiter;
     private readonly bool _hasByteOrderMark;
     private readonly string _newLine;
-    private readonly FileStamp _stamp;
+    private readonly FileStamp _fileStamp;
 
-    private CsvFile(string path, TableData table, string delimiter, bool hasByteOrderMark, string newLine, FileStamp stamp)
+    private CsvFile(string path, TableData table, string delimiter, bool hasByteOrderMark, string newLine, FileStamp fileStamp)
     {
         Path = path;
         _table = table;
         _delimiter = delimiter;
         _hasByteOrderMark = hasByteOrderMark;
         _newLine = newLine;
-        _stamp = stamp;
+        _fileStamp = fileStamp;
     }
 
     /// <inheritdoc />
@@ -44,16 +44,16 @@ public sealed class CsvFile : ITableFile
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         // Stamped before reading, so a change made while reading is caught at save time.
-        var stamp = FileStamp.Of(path);
+        var fileStamp = FileStamp.Of(path);
         var table = CsvTable.ReadTable(path, out var delimiter);
-        return new CsvFile(path, table, delimiter, CsvTable.HasUtf8ByteOrderMark(path), DetectNewLine(path), stamp);
+        return new CsvFile(path, table, delimiter, CsvTable.HasUtf8ByteOrderMark(path), DetectNewLine(path), fileStamp);
     }
 
     /// <inheritdoc />
     public string Save(IReadOnlyList<TableChanges> changes)
     {
         var rows = Apply(OnlyChanges(changes));
-        return FileReplacer.Replace(Path, _stamp, stream => Write(stream, rows));
+        return FileReplacer.Replace(Path, _fileStamp, stream => Write(stream, rows));
     }
 
     /// <inheritdoc />
@@ -62,7 +62,7 @@ public sealed class CsvFile : ITableFile
         ArgumentException.ThrowIfNullOrWhiteSpace(copyPath);
 
         var rows = Apply(OnlyChanges(changes));
-        return FileCopyWriter.Write(Path, _stamp, copyPath, stream => Write(stream, rows));
+        return FileCopyWriter.Write(Path, _fileStamp, copyPath, stream => Write(stream, rows));
     }
 
     /// <summary>The one table's changes; a CSV file holds a single table.</summary>
@@ -96,15 +96,15 @@ public sealed class CsvFile : ITableFile
         }
 
         var deleted = change.DeletedRows.ToHashSet();
-        var kept = rows.Where((_, i) => !deleted.Contains(i)).ToList();
-        kept.AddRange(change.InsertedRows.Select(values => values.Select(Text).ToArray()));
-        return kept;
+        var keptRows = rows.Where((_, i) => !deleted.Contains(i)).ToList();
+        keptRows.AddRange(change.InsertedRows.Select(values => values.Select(Text).ToArray()));
+        return keptRows;
     }
 
     private void Write(Stream stream, IReadOnlyList<string?[]> rows)
     {
         using var writer = new StreamWriter(stream, new UTF8Encoding(_hasByteOrderMark), leaveOpen: true);
-        using var csv = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture)
+        using var csvWriter = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture)
         {
             Delimiter = _delimiter,
             NewLine = _newLine,
@@ -114,10 +114,10 @@ public sealed class CsvFile : ITableFile
         {
             foreach (var field in row)
             {
-                csv.WriteField(field ?? string.Empty);
+                csvWriter.WriteField(field ?? string.Empty);
             }
 
-            csv.NextRecord();
+            csvWriter.NextRecord();
         }
     }
 

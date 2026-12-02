@@ -26,7 +26,7 @@ internal static class TableChangeReader
     {
         var updates = new List<CellChange>();
         var inserted = new List<IReadOnlyList<object?>>();
-        var seen = new bool[table.Rows.Count];
+        var seenRows = new bool[table.Rows.Count];
 
         using var command = connection.CreateCommand();
         command.CommandText =
@@ -45,19 +45,19 @@ internal static class TableChangeReader
             }
 
             var row = (int)rowId - 1;
-            seen[row] = true;
+            seenRows[row] = true;
             var original = table.Rows[row];
             for (var column = 0; column < values.Count; column++)
             {
-                var loaded = TableLoader.ToStored(column < original.Count ? original[column] : null, shape.Types[column]);
-                if (!Equals(values[column], loaded is DBNull ? null : loaded))
+                var originalStoredValue = TableLoader.ToStored(column < original.Count ? original[column] : null, shape.Types[column]);
+                if (!Equals(values[column], originalStoredValue is DBNull ? null : originalStoredValue))
                 {
                     updates.Add(new CellChange(row, column, values[column]));
                 }
             }
         }
 
-        var deleted = Enumerable.Range(0, seen.Length).Where(row => !seen[row]).ToList();
+        var deleted = Enumerable.Range(0, seenRows.Length).Where(row => !seenRows[row]).ToList();
         return updates.Count == 0 && deleted.Count == 0 && inserted.Count == 0
             ? TableChanges.None
             : new TableChanges(updates, deleted, inserted);

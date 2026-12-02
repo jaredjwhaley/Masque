@@ -74,13 +74,13 @@ public sealed class ExcelFileTests : IDisposable
             ("Bo Yen", "900-22-2222", 32, 800.25),
             ("Cy Xu", "900-33-3333", 38, 950),
         ];
-        for (var r = 0; r < rows.Length; r++)
+        for (var rowIndex = 0; rowIndex < rows.Length; rowIndex++)
         {
-            sheet.Cell(r + 2, 1).Value = rows[r].Name;
-            sheet.Cell(r + 2, 2).Value = rows[r].Ssn;
-            sheet.Cell(r + 2, 3).Value = new DateTime(2026, 11, 20);
-            sheet.Cell(r + 2, 4).Value = rows[r].Hours;
-            sheet.Cell(r + 2, 5).Value = rows[r].Pay;
+            sheet.Cell(rowIndex + 2, 1).Value = rows[rowIndex].Name;
+            sheet.Cell(rowIndex + 2, 2).Value = rows[rowIndex].Ssn;
+            sheet.Cell(rowIndex + 2, 3).Value = new DateTime(2026, 11, 20);
+            sheet.Cell(rowIndex + 2, 4).Value = rows[rowIndex].Hours;
+            sheet.Cell(rowIndex + 2, 5).Value = rows[rowIndex].Pay;
         }
 
         sheet.Range("C2:C4").Style.NumberFormat.Format = "mm/dd/yyyy";
@@ -118,13 +118,13 @@ public sealed class ExcelFileTests : IDisposable
                 (102, 55.38, "04.40", "0456"),
                 (103, 12.5, "7", "60601"),
             ];
-            for (var r = 0; r < rows.Length; r++)
+            for (var rowIndex = 0; rowIndex < rows.Length; rowIndex++)
             {
-                sheet.Cell(r + 2, 1).Value = rows[r].Id;
-                sheet.Cell(r + 2, 2).Value = rows[r].Premium;
-                sheet.Cell(r + 2, 3).Value = new DateTime(2026, 11, 20);
-                sheet.Cell(r + 2, 4).Value = rows[r].Code;
-                sheet.Cell(r + 2, 5).Value = rows[r].Zip;
+                sheet.Cell(rowIndex + 2, 1).Value = rows[rowIndex].Id;
+                sheet.Cell(rowIndex + 2, 2).Value = rows[rowIndex].Premium;
+                sheet.Cell(rowIndex + 2, 3).Value = new DateTime(2026, 11, 20);
+                sheet.Cell(rowIndex + 2, 4).Value = rows[rowIndex].Code;
+                sheet.Cell(rowIndex + 2, 5).Value = rows[rowIndex].Zip;
             }
 
             sheet.Range("B2:B4").Style.NumberFormat.Format = "0.00";

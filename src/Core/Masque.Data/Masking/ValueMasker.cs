@@ -24,11 +24,11 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
     /// <summary>Masks one value, recording in the vault how the data spells it so the token can be filtered on later.</summary>
     /// <param name="masking">The column's plan.</param>
     /// <param name="value">The value as the database returned it.</param>
-    /// <param name="masked">Set when the value was replaced by a token.</param>
+    /// <param name="wasMasked">Set when the value was replaced by a token.</param>
     /// <returns>The value to show: a token string, the original value, or <see cref="DBNull"/>.</returns>
-    public object Mask(ColumnMasking masking, object? value, out bool masked)
+    public object Mask(ColumnMasking masking, object? value, out bool wasMasked)
     {
-        masked = false;
+        wasMasked = false;
         if (value is null or DBNull)
         {
             return DBNull.Value;
@@ -47,7 +47,7 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
             return value;
         }
 
-        masked = true;
+        wasMasked = true;
         return Tokenize(type.Value, CellText.From(value)!);
     }
 
@@ -110,17 +110,17 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
         }
     }
 
-    private string Tokenize(SensitiveDataType type, string raw)
+    private string Tokenize(SensitiveDataType type, string rawValue)
     {
         lock (_vaultLock)
         {
-            var token = tokenizer.Tokenize(type, raw);
+            var token = tokenizer.Tokenize(type, rawValue);
 
             // Only vault tokens map back to one value; transformed tokens (a ZIP prefix) stand for many, so they
             // can't be turned back into a filter value.
             if (vault.ContainsToken(type, token))
             {
-                vault.AddSpelling(type, token, raw);
+                vault.AddSpelling(type, token, rawValue);
             }
 
             return token;

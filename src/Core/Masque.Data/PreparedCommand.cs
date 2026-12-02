@@ -12,22 +12,22 @@ internal sealed class PreparedCommand : IDisposable
 {
     private readonly DbCommand _inner;
     private readonly string _originalText;
-    private readonly IReadOnlyList<DbParameter> _added;
+    private readonly IReadOnlyList<DbParameter> _addedParameters;
     private readonly IDisposable? _writeScope;
     private bool _disposed;
 
     /// <summary>Creates the prepared command; the raw command already holds the rewritten text and parameters.</summary>
     public PreparedCommand(
-        DbCommand inner, string originalText, IReadOnlyList<DbParameter> added, MasqueSession session, AccessGrant grant,
-        SqlStatement statement, StatementReview review)
+        DbCommand innerCommand, string originalText, IReadOnlyList<DbParameter> addedParameters, MasqueSession session, AccessGrant grant,
+        SqlStatement statement, StatementReview statementReview)
     {
-        _inner = inner;
+        _inner = innerCommand;
         _originalText = originalText;
-        _added = added;
+        _addedParameters = addedParameters;
         Session = session;
         Grant = grant;
         Statement = statement;
-        Review = review;
+        Review = statementReview;
         _writeScope = statement.Kind == StatementKind.Select ? null : session.AllowWrites();
     }
 
@@ -56,7 +56,7 @@ internal sealed class PreparedCommand : IDisposable
 
         _disposed = true;
         EndWrites();
-        foreach (var parameter in _added)
+        foreach (var parameter in _addedParameters)
         {
             _inner.Parameters.Remove(parameter);
         }

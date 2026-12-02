@@ -14,10 +14,10 @@ public sealed class CsvTableTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private string WriteInput(string content, bool bom = false, string name = "input.csv")
+    private string WriteInput(string content, bool hasByteOrderMark = false, string name = "input.csv")
     {
         var path = Path.Combine(_folder, name);
-        File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: bom));
+        File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasByteOrderMark));
         return path;
     }
 
@@ -137,14 +137,14 @@ public sealed class CsvTableTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Mask_KeepsTheByteOrderMarkChoice(bool bom)
+    public void Mask_KeepsTheByteOrderMarkChoice(bool hasByteOrderMark)
     {
-        var path = WriteInput("Code\nA\n", bom);
+        var path = WriteInput("Code\nA\n", hasByteOrderMark);
 
         CsvTable.Mask(path, OutputPath, [SensitiveDataType.Code], _tokenizer);
 
         var bytes = File.ReadAllBytes(OutputPath);
-        bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble).ShouldBe(bom);
+        bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble).ShouldBe(hasByteOrderMark);
     }
 
     [Fact]

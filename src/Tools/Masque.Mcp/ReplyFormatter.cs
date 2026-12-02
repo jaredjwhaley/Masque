@@ -31,11 +31,11 @@ public static class ReplyFormatter
             AppendColumns(text, table.Config);
         }
 
-        var pending = tables.Where(t => !t.Config.ReviewedByPerson).ToList();
-        if (pending.Count > 0)
+        var pendingTables = tables.Where(t => !t.Config.ReviewedByPerson).ToList();
+        if (pendingTables.Count > 0)
         {
             text.AppendLine();
-            AppendReviewSteps(text, pending);
+            AppendReviewSteps(text, pendingTables);
         }
 
         return text.ToString();
@@ -88,7 +88,7 @@ public static class ReplyFormatter
         }
 
         text.AppendLine();
-        text.AppendLine(Row(result.Columns.Select(c => c.Name)));
+        text.AppendLine(Row(result.Columns.Select(cell => cell.Name)));
         text.AppendLine(Row(result.Columns.Select(_ => "---")));
         foreach (var row in result.Rows)
         {
@@ -143,7 +143,7 @@ public static class ReplyFormatter
 
     private static void AppendColumns(StringBuilder text, MaskConfig config)
     {
-        var width = config.Columns.Count == 0 ? 0 : config.Columns.Max(c => c.Header.Length);
+        var width = config.Columns.Count == 0 ? 0 : config.Columns.Max(cell => cell.Header.Length);
         foreach (var column in config.Columns)
         {
             text.AppendLine(CultureInfo.InvariantCulture, $"  {column.Header.PadRight(width)}  {column.Category,-11}  {column.Reason}");
@@ -164,7 +164,7 @@ public static class ReplyFormatter
 
     /// <summary>One Markdown table row; pipes and line breaks inside cells are escaped so the table stays intact.</summary>
     private static string Row(IEnumerable<string?> cells) =>
-        "| " + string.Join(" | ", cells.Select(c => (c ?? string.Empty)
+        "| " + string.Join(" | ", cells.Select(cell => (cell ?? string.Empty)
             .Replace("|", "\\|", StringComparison.Ordinal)
             .Replace("\r", " ", StringComparison.Ordinal)
             .Replace("\n", " ", StringComparison.Ordinal))) + " |";

@@ -43,12 +43,12 @@ public static class CsvTable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var hasBom = HasUtf8ByteOrderMark(path);
+        var hasByteOrderMark = HasUtf8ByteOrderMark(path);
         using var parser = CreateParser(path);
         var headers = ReadHeaders(parser);
 
         var samples = headers.Select(_ => new List<string?>()).ToList();
-        for (var rows = 0; rows < maxRows && Read(parser); rows++)
+        for (var rowCount = 0; rowCount < maxRows && Read(parser); rowCount++)
         {
             var record = parser.Record!;
             for (var i = 0; i < headers.Count; i++)
@@ -57,7 +57,7 @@ public static class CsvTable
             }
         }
 
-        return new CsvSample(headers, samples, parser.Delimiter, hasBom);
+        return new CsvSample(headers, samples, parser.Delimiter, hasByteOrderMark);
     }
 
     /// <summary>Reads the whole file as a table named after the file, for loading into a query database.</summary>
@@ -110,7 +110,7 @@ public static class CsvTable
         }
 
         var partialPath = outputPath + ".partial";
-        var rows = 0;
+        var rowCount = 0;
         try
         {
             using (var parser = CreateParser(inputPath))
@@ -119,14 +119,14 @@ public static class CsvTable
                 var headers = ReadHeaders(parser);
 
                 using var writer = new StreamWriter(partialPath, append: false, new UTF8Encoding(HasUtf8ByteOrderMark(inputPath)));
-                using var csv = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture) { Delimiter = parser.Delimiter });
+                using var csvWriter = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture) { Delimiter = parser.Delimiter });
 
                 foreach (var header in headers)
                 {
-                    csv.WriteField(header);
+                    csvWriter.WriteField(header);
                 }
 
-                csv.NextRecord();
+                csvWriter.NextRecord();
 
                 while (Read(parser))
                 {
@@ -134,16 +134,16 @@ public static class CsvTable
                     for (var i = 0; i < record.Length; i++)
                     {
                         var category = i < categories.Count ? categories[i] : SensitiveDataType.FreeText;
-                        csv.WriteField(tokenizer.Tokenize(category, record[i]));
+                        csvWriter.WriteField(tokenizer.Tokenize(category, record[i]));
                     }
 
-                    csv.NextRecord();
-                    rows++;
+                    csvWriter.NextRecord();
+                    rowCount++;
                 }
             }
 
             File.Move(partialPath, outputPath, overwrite: true);
-            return rows;
+            return rowCount;
         }
         catch
         {
@@ -159,8 +159,8 @@ public static class CsvTable
             DetectDelimiter = true,
 
             // Fail on stray quotes instead of guessing; the message names the row, never the data.
-            BadDataFound = args => throw new CsvTableException(
-                $"Bad quoting on row {args.Context.Parser?.Row}. Fix the quotes in that row and try again."),
+            BadDataFound = badDataArguments => throw new CsvTableException(
+                $"Bad quoting on row {badDataArguments.Context.Parser?.Row}. Fix the quotes in that row and try again."),
         };
 
         return new CsvParser(new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true), config);

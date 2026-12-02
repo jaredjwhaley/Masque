@@ -10,20 +10,20 @@ namespace Masque.Data;
 public sealed class ReviewRequiredException : Exception
 {
     /// <summary>Creates the exception for the tables waiting on review.</summary>
-    /// <param name="pending">Each table's proposed config and where it is saved.</param>
-    public ReviewRequiredException(IReadOnlyList<TableConfig> pending)
-        : base(Describe(pending))
+    /// <param name="pendingConfigs">Each table's proposed config and where it is saved.</param>
+    public ReviewRequiredException(IReadOnlyList<TableConfig> pendingConfigs)
+        : base(Describe(pendingConfigs))
     {
-        Pending = pending;
+        Pending = pendingConfigs;
     }
 
     /// <summary>The tables waiting on review, with their proposed configs and file paths.</summary>
     public IReadOnlyList<TableConfig> Pending { get; }
 
-    private static string Describe(IReadOnlyList<TableConfig> pending)
+    private static string Describe(IReadOnlyList<TableConfig> pendingConfigs)
     {
-        ArgumentNullException.ThrowIfNull(pending);
-        var tables = string.Join("; ", pending.Select(p => $"{p.Table} ({p.ConfigPath})"));
+        ArgumentNullException.ThrowIfNull(pendingConfigs);
+        var tables = string.Join("; ", pendingConfigs.Select(p => $"{p.Table} ({p.ConfigPath})"));
         return $"A person must review the column settings for: {tables}. Check each column's type in the file, set "
             + "reviewedByPerson to true, then run the query again.";
     }

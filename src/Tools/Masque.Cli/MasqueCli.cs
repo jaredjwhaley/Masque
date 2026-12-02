@@ -14,24 +14,24 @@ namespace Masque.Cli;
 public static class MasqueCli
 {
     /// <summary>Runs the command.</summary>
-    /// <param name="args">The command-line arguments.</param>
+    /// <param name="arguments">The command-line arguments.</param>
     /// <param name="output">Normal output.</param>
     /// <param name="error">Error output.</param>
     /// <param name="keyProtector">Vault key protection; null uses the OS secret store. Tests pass a fake.</param>
     /// <returns>One of <see cref="ExitCodes"/>.</returns>
-    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error, IKeyProtector? keyProtector = null)
+    public static int Run(IReadOnlyList<string> arguments, TextWriter output, TextWriter error, IKeyProtector? keyProtector = null)
     {
-        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
 
-        if (CliOptions.IsHelp(args))
+        if (CliOptions.IsHelp(arguments))
         {
             output.WriteLine(CliOptions.Usage);
             return ExitCodes.Success;
         }
 
-        if (!CliOptions.TryParse(args, out var options, out var message))
+        if (!CliOptions.TryParse(arguments, out var options, out var message))
         {
             error.WriteLine(message);
             error.WriteLine();
@@ -43,17 +43,17 @@ public static class MasqueCli
         {
             return Mask(options!, output, keyProtector);
         }
-        catch (Exception ex) when (ex is CsvTableException or VaultAccessException or PlatformNotSupportedException
+        catch (Exception exception) when (exception is CsvTableException or VaultAccessException or PlatformNotSupportedException
             or TokenSpaceExhaustedException or IOException or UnauthorizedAccessException or JsonException)
         {
             // These messages are written to name files, rows and causes, never data.
-            error.WriteLine($"Error: {ex.Message}");
+            error.WriteLine($"Error: {exception.Message}");
             return ExitCodes.Error;
         }
-        catch (Exception ex)
+        catch (Exception exception)
         {
             // Unknown errors may carry data in their message, so only the type is shown.
-            error.WriteLine($"Unexpected error ({ex.GetType().Name}). Details are hidden so that no data is printed.");
+            error.WriteLine($"Unexpected error ({exception.GetType().Name}). Details are hidden so that no data is printed.");
             return ExitCodes.Error;
         }
     }

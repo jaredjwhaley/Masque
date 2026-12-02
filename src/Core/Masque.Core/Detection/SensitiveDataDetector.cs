@@ -66,8 +66,8 @@ public abstract class SensitiveDataDetector : ISensitiveDataDetector
         var normalized = HeaderText.Normalize(header);
         var words = HeaderText.Words(header);
 
-        var matches = _headerKeywords.Any(k => Matches(k, normalized, words))
-            && !_headerExclusions.Any(k => Matches(k, normalized, words));
+        var matches = _headerKeywords.Any(keyword => Matches(keyword, normalized, words))
+            && !_headerExclusions.Any(keyword => Matches(keyword, normalized, words));
 
         return matches ? new ColumnVote(Type, VoteStrength.Strong, $"header \"{header}\" suggests {Type}") : null;
     }
@@ -106,9 +106,9 @@ public abstract class SensitiveDataDetector : ISensitiveDataDetector
             return null;
         }
 
-        var share = (double)values.Count(pattern.IsMatch) / values.Count;
-        return share >= MatchThreshold
-            ? new ColumnVote(Type, strength, string.Create(CultureInfo.InvariantCulture, $"{share:P0} of sampled values look like {description}"))
+        var matchFraction = (double)values.Count(pattern.IsMatch) / values.Count;
+        return matchFraction >= MatchThreshold
+            ? new ColumnVote(Type, strength, string.Create(CultureInfo.InvariantCulture, $"{matchFraction:P0} of sampled values look like {description}"))
             : null;
     }
 
