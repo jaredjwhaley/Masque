@@ -39,19 +39,28 @@ public sealed record AccessRule(
 /// </summary>
 /// <param name="Rules">The rules, in any order.</param>
 /// <param name="Default">The grant for callers no rule names.</param>
-public sealed record MaskingPolicy(IReadOnlyList<AccessRule> Rules, AccessGrant Default)
+/// <param name="Standards">
+/// The privacy standards the owner's data falls under, for every caller; null or empty applies every standard.
+/// </param>
+public sealed record MaskingPolicy(IReadOnlyList<AccessRule> Rules, AccessGrant Default, IReadOnlyList<PrivacyStandard>? Standards = null)
 {
-    /// <summary>No rules and nothing granted: everything sensitive is masked and nothing may be written.</summary>
+    /// <summary>No rules, nothing granted, every standard: everything sensitive is masked and nothing may be written.</summary>
     public static MaskingPolicy Locked { get; } = new([], AccessGrant.None);
 
     /// <summary>Works out what a caller may do.</summary>
     /// <param name="caller">Who is calling.</param>
-    /// <returns>The combined grant of every rule that applies, or <see cref="Default"/> when none does.</returns>
+    /// <returns>
+    /// The combined grant of every rule that applies, or <see cref="Default"/> when none does, under the policy's
+    /// <see cref="Standards"/>.
+    /// </returns>
     public AccessGrant GrantFor(CallerIdentity caller)
     {
         ArgumentNullException.ThrowIfNull(caller);
 
         var matching = Rules.Where(rule => rule.AppliesTo(caller)).Select(rule => rule.ToGrant()).ToList();
-        return matching.Count == 0 ? Default : AccessGrant.Combine(matching);
+        var grant = matching.Count == 0 ? Default : AccessGrant.Combine(matching);
+
+        // Standards belong to the data, not the caller, so the policy's list replaces whatever the grant carried.
+        return grant.UnderStandards(Standards);
     }
 }

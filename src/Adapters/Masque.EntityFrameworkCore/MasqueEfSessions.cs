@@ -15,7 +15,8 @@ namespace Masque.EntityFrameworkCore;
 /// Sessions are keyed weakly by connection, so they live exactly as long as the connection does. Grants are worked
 /// out per command rather than per connection, because pooled contexts and a changing caller can share a connection.
 /// </remarks>
-internal sealed class MasqueEfSessions(MasqueGate gate, IReadOnlyCollection<SensitiveDataType>? allowRaw)
+internal sealed class MasqueEfSessions(
+    MasqueGate gate, IReadOnlyCollection<SensitiveDataType>? allowRaw, IReadOnlyCollection<PrivacyStandard>? additionalStandards = null)
 {
     private readonly ConditionalWeakTable<DbConnection, MasqueSession> _sessions = [];
 
@@ -51,9 +52,9 @@ internal sealed class MasqueEfSessions(MasqueGate gate, IReadOnlyCollection<Sens
 
     /// <summary>
     /// What the current caller may do for one command: their policy, narrowed by the options' allow list and by any
-    /// <c>-- masque: allow</c> tag (EF Core's <c>TagWith</c>) in the SQL.
+    /// <c>-- masque: allow</c> tag (EF Core's <c>TagWith</c>) in the SQL, under the options' added standards.
     /// </summary>
     /// <param name="commandText">The SQL, or null when no command is involved (SaveChanges checks).</param>
     /// <returns>The grant.</returns>
-    public AccessGrant Grant(string? commandText) => MasqueGate.GrantFor(Gate.CurrentGrant(allowRaw), null, commandText);
+    public AccessGrant Grant(string? commandText) => MasqueGate.GrantFor(Gate.CurrentGrant(allowRaw, additionalStandards), null, commandText);
 }

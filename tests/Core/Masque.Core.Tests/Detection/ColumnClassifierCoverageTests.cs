@@ -17,6 +17,13 @@ public class ColumnClassifierCoverageTests
     [Theory]
     // Item 5: birthday words
     [InlineData("BDay", new[] { "01/02/1980", "11/30/1975" }, SensitiveDataType.DateOfBirth)]
+    // Birth years and diagnoses (2026-12-07, privacy standards)
+    [InlineData("Birth Year", new[] { "1980", "1975", "1990" }, SensitiveDataType.BirthYear)]
+    [InlineData("YOB", new[] { "1980", "1975" }, SensitiveDataType.BirthYear)]
+    [InlineData("DOB", new[] { "01/02/1980", "11/30/1975" }, SensitiveDataType.DateOfBirth)]
+    [InlineData("Dx Code", new[] { "E11.9", "I10", "E11.9", "J45.909" }, SensitiveDataType.DiagnosisCode)]
+    [InlineData("Primary Diagnosis", new[] { "E11.9", "Z00.00" }, SensitiveDataType.DiagnosisCode)]
+    [InlineData("ICD9", new[] { "250.00", "401.9" }, SensitiveDataType.DiagnosisCode)]
     // Item 3: Safe Harbor pass-throughs and categories
     [InlineData("Year", new[] { "2024", "2023", "2024" }, SensitiveDataType.Year)]
     [InlineData("PlanYear", new[] { "2024", "2025" }, SensitiveDataType.Year)]
@@ -59,6 +66,30 @@ public class ColumnClassifierCoverageTests
     public void Classify_KnownColumn_UsesExpectedType(string header, string[] samples, SensitiveDataType expected)
     {
         Classify(header, samples).Category.ShouldBe(expected);
+    }
+
+    /// <summary>ICD-10 and ICD-9 codes are diagnosis codes; names and plain words are not.</summary>
+    [Theory]
+    [InlineData("E11.9", true)]
+    [InlineData("I10", true)]
+    [InlineData("J45.909", true)]
+    [InlineData("U07.1", true)]
+    [InlineData("S72.001A", true)]
+    [InlineData("250.00", true)]
+    [InlineData("V70.0", true)]
+    [InlineData("Pat", false)]
+    [InlineData("E11.99999", false)]
+    [InlineData("", false)]
+    public void IsDiagnosisCode_RecognizesIcdCodes(string value, bool expected)
+    {
+        DiagnosisCodeDetector.IsDiagnosisCode(value).ShouldBe(expected);
+    }
+
+    /// <summary>A "Dx Code" header is a diagnosis code with nothing to doubt, not a code-versus-diagnosis tie.</summary>
+    [Fact]
+    public void Classify_DiagnosisHeader_IsHighConfidence()
+    {
+        Classify("Dx Code", "E11.9", "I10", "E11.9").Confidence.ShouldBe(DetectionConfidence.High);
     }
 
     /// <summary>

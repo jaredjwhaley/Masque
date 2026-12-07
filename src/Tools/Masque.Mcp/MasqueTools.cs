@@ -32,6 +32,7 @@ public sealed class MasqueTools(MasqueToolService service)
     /// <param name="sql">One SELECT statement.</param>
     /// <param name="maxRows">Most rows to return.</param>
     /// <param name="allowTypes">Types to show raw for this query, within what the policy allows.</param>
+    /// <param name="standards">Privacy standards to add to the policy's for this query.</param>
     /// <returns>The tool result.</returns>
     [McpServerTool(Name = "masque_query", Title = "Query data with masking (Masque)", ReadOnly = true, Destructive = false,
         Idempotent = true, OpenWorld = false)]
@@ -52,8 +53,10 @@ public sealed class MasqueTools(MasqueToolService service)
         [Description("One SELECT statement.")] string sql,
         [Description("Most rows to return, 1 to 1000. Prefer aggregates and small samples.")] int maxRows = 100,
         [Description("Optional: sensitive types to show raw for this query (for example [\"Email\"]). Only narrows what the Masque policy allows for the assistant; it never widens it. Leave out to get the policy's default.")]
-        string[]? allowTypes = null) =>
-        ToResult(service.Query(source, sql, maxRows, allowTypes));
+        string[]? allowTypes = null,
+        [Description("Optional: privacy standards to apply on top of the policy's for this query: HipaaSafeHarbor, PciDss, Gdpr (for example [\"Gdpr\"] to mask health data too). Can only mask more, never less. Leave out to use the policy's standards.")]
+        string[]? standards = null) =>
+        ToResult(service.Query(source, sql, maxRows, allowTypes, standards));
 
     /// <summary>Runs one INSERT, UPDATE or DELETE through Masque's write checks.</summary>
     /// <param name="source">A named source, a database, or a CSV or Excel file or folder.</param>

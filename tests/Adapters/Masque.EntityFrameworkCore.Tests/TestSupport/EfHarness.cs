@@ -115,13 +115,19 @@ internal sealed class EfHarness : IDisposable
     /// <summary>A grant that shows the given types raw and may not write.</summary>
     public static AccessGrant Raw(params SensitiveDataType[] types) => new(types, canWrite: false);
 
-    /// <summary>A gate whose policy gives every caller <paramref name="grant"/>.</summary>
-    public MasqueGate Gate(AccessGrant? grant = null) =>
-        new(new MaskingPolicy([], grant ?? AccessGrant.None), new FixedCallerIdentityProvider("tester"), Configs, Vault, [new SqliteDialect()]);
+    /// <summary>A gate whose policy gives every caller <paramref name="grant"/> under <paramref name="standards"/>.</summary>
+    /// <param name="grant">The grant; nothing raw when null.</param>
+    /// <param name="standards">The policy's privacy standards; every standard when null.</param>
+    public MasqueGate Gate(AccessGrant? grant = null, IReadOnlyList<PrivacyStandard>? standards = null) =>
+        new(new MaskingPolicy([], grant ?? AccessGrant.None, standards), new FixedCallerIdentityProvider("tester"), Configs, Vault,
+            [new SqliteDialect()]);
 
     /// <summary>A context on the shared connection with Masque registered through <paramref name="gate"/>.</summary>
-    public ClinicContext Context(MasqueGate gate) =>
-        new(new DbContextOptionsBuilder<ClinicContext>().UseSqlite(Connection).UseMasque(gate).Options);
+    /// <param name="gate">The gate.</param>
+    /// <param name="additionalStandards">Standards the context adds to the policy's; none when null.</param>
+    public ClinicContext Context(MasqueGate gate, IReadOnlyList<PrivacyStandard>? additionalStandards = null) =>
+        new(new DbContextOptionsBuilder<ClinicContext>().UseSqlite(Connection)
+            .UseMasque(gate, additionalStandards: additionalStandards).Options);
 
     /// <summary>Runs SQL on the raw connection, outside Masque (setup and checks only).</summary>
     public void Run(string sql)

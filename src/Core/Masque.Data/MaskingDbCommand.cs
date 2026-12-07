@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Masque.Core;
+using Masque.Core.Policy;
 using Masque.Core.Query;
 
 namespace Masque.Data;
@@ -28,6 +29,12 @@ public sealed class MaskingDbCommand : DbCommand
     /// default) keeps the connection's access.
     /// </summary>
     public IReadOnlyCollection<SensitiveDataType>? AllowedRawTypes { get; set; }
+
+    /// <summary>
+    /// Privacy standards to apply to this command only, on top of the connection's; they can only mask more. Null (the
+    /// default) adds none.
+    /// </summary>
+    public IReadOnlyCollection<PrivacyStandard>? AdditionalStandards { get; set; }
 
     /// <inheritdoc />
     [AllowNull]
@@ -232,7 +239,7 @@ public sealed class MaskingDbCommand : DbCommand
         connection.Session.Transaction = _transaction?.Inner ?? connection.Session.Transaction;
         _inner.Transaction = _transaction?.Inner ?? connection.Session.Transaction;
 
-        var grant = MasqueGate.GrantFor(connection.Grant, AllowedRawTypes, _commandText);
+        var grant = MasqueGate.GrantFor(connection.Grant, AllowedRawTypes, _commandText, AdditionalStandards);
         return (connection.Gate.Prepare(_inner, _commandText, CommandType, connection.Session, grant), connection);
     }
 }

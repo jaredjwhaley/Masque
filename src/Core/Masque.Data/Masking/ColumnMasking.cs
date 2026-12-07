@@ -1,4 +1,5 @@
 using Masque.Core;
+using Masque.Core.Policy;
 
 namespace Masque.Data.Masking;
 
@@ -29,8 +30,15 @@ public enum MaskAction
 /// <param name="Action">What happens to its values.</param>
 /// <param name="Type">The type its values are tokenized or checked as.</param>
 /// <param name="Reason">Why, in words safe to show.</param>
-public sealed record ColumnMasking(string Name, MaskAction Action, SensitiveDataType Type, string Reason)
+/// <param name="Requirements">
+/// What the caller's standards require masked, for re-checking values one by one; null means the strictest.
+/// </param>
+public sealed record ColumnMasking(
+    string Name, MaskAction Action, SensitiveDataType Type, string Reason, MaskingRequirements? Requirements = null)
 {
+    /// <summary>The requirements values are re-checked against: <see cref="Requirements"/>, or the strictest.</summary>
+    public MaskingRequirements EffectiveRequirements => Requirements ?? MaskingRequirements.Strictest;
+
     /// <summary>Whether every value in the column is replaced by a token.</summary>
     public bool IsMasked => Action == MaskAction.Tokenize;
 }

@@ -149,6 +149,61 @@ public class MaskingPolicyTests
         grant.Narrow([SensitiveDataType.Address]).RawTypes.ShouldBe([SensitiveDataType.City]);
     }
 
+    /// <summary>A grant made without naming standards applies every standard, so nothing is shown by mistake.</summary>
+    [Fact]
+    public void Grant_NoStandards_AppliesEveryStandard()
+    {
+        new AccessGrant([], canWrite: false).Standards.ShouldBe(Enum.GetValues<PrivacyStandard>(), ignoreOrder: true);
+        AccessGrant.None.Shows(SensitiveDataType.DiagnosisCode).ShouldBeFalse();
+    }
+
+    /// <summary>Under HIPAA alone a diagnosis code isn't an identifier, so it shows; race too.</summary>
+    [Fact]
+    public void Shows_HipaaOnly_ShowsWhatHipaaDoesNotRequireMasked()
+    {
+        var grant = new AccessGrant([], canWrite: false, [PrivacyStandard.HipaaSafeHarbor]);
+
+        grant.Shows(SensitiveDataType.DiagnosisCode).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.SpecialCategory).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.Name).ShouldBeFalse();
+        grant.Shows(SensitiveDataType.Age).ShouldBeFalse();
+    }
+
+    /// <summary>A session or query may add standards (stricter) but never drop the policy's.</summary>
+    [Fact]
+    public void WithAddedStandards_AddsAndNeverRemoves()
+    {
+        var grant = new AccessGrant([], canWrite: false, [PrivacyStandard.HipaaSafeHarbor]);
+
+        var stricter = grant.WithAddedStandards([PrivacyStandard.Gdpr]);
+
+        stricter.Standards.ShouldBe([PrivacyStandard.HipaaSafeHarbor, PrivacyStandard.Gdpr], ignoreOrder: true);
+        stricter.Shows(SensitiveDataType.DiagnosisCode).ShouldBeFalse();
+        grant.WithAddedStandards(null).ShouldBe(grant);
+        grant.WithAddedStandards([]).Standards.ShouldBe([PrivacyStandard.HipaaSafeHarbor]);
+    }
+
+    /// <summary>Narrowing raw types and combining grants keep the standards.</summary>
+    [Fact]
+    public void NarrowAndCombine_KeepTheStandards()
+    {
+        var grant = new AccessGrant([SensitiveDataType.Name], canWrite: false, [PrivacyStandard.PciDss]);
+
+        grant.Narrow([SensitiveDataType.Name]).Standards.ShouldBe([PrivacyStandard.PciDss]);
+        AccessGrant.Combine([grant, grant]).Standards.ShouldBe([PrivacyStandard.PciDss]);
+    }
+
+    /// <summary>The policy's standards apply to every grant it hands out, from a rule or the default.</summary>
+    [Fact]
+    public void GrantFor_UsesThePolicyStandards()
+    {
+        var policy = Policy with { Standards = [PrivacyStandard.HipaaSafeHarbor] };
+
+        policy.GrantFor(new CallerIdentity("CONTOSO\\sam", ["CONTOSO\\HR"])).Standards.ShouldBe([PrivacyStandard.HipaaSafeHarbor]);
+        policy.GrantFor(new CallerIdentity("nobody", [])).Standards.ShouldBe([PrivacyStandard.HipaaSafeHarbor]);
+        Policy.GrantFor(new CallerIdentity("nobody", [])).Standards.Count.ShouldBe(Enum.GetValues<PrivacyStandard>().Length);
+    }
+
     /// <summary>A fixed identity is what an app or the MCP server uses when it acts as one named caller.</summary>
     [Fact]
     public void FixedCallerIdentityProvider_ReturnsItsIdentity()

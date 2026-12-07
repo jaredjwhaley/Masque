@@ -88,13 +88,25 @@ public enum SensitiveDataType
 
     /// <summary>
     /// A year on its own (plan year, fiscal year). Not sensitive: Safe Harbor keeps years. A year of birth is a
-    /// <see cref="DateOfBirth"/> instead, since it can reveal an age over 89.
+    /// <see cref="BirthYear"/> instead, since it can reveal an age over 89.
     /// </summary>
     Year,
 
     /// <summary>
+    /// A year of birth on its own. Safe Harbor keeps it unless it points to an age over 89; those years are grouped
+    /// ("1936 or earlier"), the same way <see cref="Age"/> groups ages as "90+".
+    /// </summary>
+    BirthYear,
+
+    /// <summary>
+    /// A diagnosis code (ICD-10 or ICD-9). Not one of HIPAA's 18 identifiers, so HIPAA lets it stay; GDPR treats health
+    /// data as a special category (Art. 9), so it is masked when GDPR applies.
+    /// </summary>
+    DiagnosisCode,
+
+    /// <summary>
     /// GDPR special category data (Art. 9): race or ethnic origin, religion, political opinion, union membership,
-    /// sexual orientation. Not a HIPAA identifier, but masked so Masque meets the stricter law.
+    /// sexual orientation. Not a HIPAA identifier, so HIPAA lets it stay; masked when GDPR applies.
     /// </summary>
     SpecialCategory,
 
@@ -112,16 +124,13 @@ public enum SensitiveDataType
 public static class SensitiveDataTypes
 {
     /// <summary>
-    /// Whether values of this type identify or describe a person and so are masked unless a policy allows them raw.
-    /// Only <see cref="SensitiveDataType.Safe"/>, <see cref="SensitiveDataType.Money"/>,
-    /// <see cref="SensitiveDataType.Code"/>, <see cref="SensitiveDataType.State"/>,
-    /// <see cref="SensitiveDataType.Country"/> and <see cref="SensitiveDataType.Year"/> are not.
+    /// Whether at least one known privacy standard requires values of this type masked or generalized: the strictest
+    /// reading, used where no caller's standards are known (detection reports, token look-ups). What a given caller
+    /// sees depends on the standards in their policy; see <see cref="Policy.AccessGrant.Shows"/>.
     /// </summary>
     /// <param name="type">The type to check.</param>
-    /// <returns><see langword="true"/> for every type that is masked by default.</returns>
-    public static bool IsSensitive(this SensitiveDataType type) =>
-        type is not (SensitiveDataType.Safe or SensitiveDataType.Money or SensitiveDataType.Code
-            or SensitiveDataType.State or SensitiveDataType.Country or SensitiveDataType.Year);
+    /// <returns><see langword="true"/> for every type masked under <see cref="Policy.MaskingRequirements.Strictest"/>.</returns>
+    public static bool IsSensitive(this SensitiveDataType type) => Policy.MaskingRequirements.Strictest.Masks(type);
 
     /// <summary>
     /// The group a type belongs to, or the type itself when it stands alone. Groups exist for policies: people grant

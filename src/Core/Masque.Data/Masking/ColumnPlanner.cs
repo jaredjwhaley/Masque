@@ -35,7 +35,7 @@ internal sealed class ColumnPlanner(TableReviewer reviewer)
             return statementReview.MaskedNames.TryGetValue(column.Name, out var maskedType)
                 ? new ColumnMasking(column.Name, MaskAction.Tokenize, maskedType, "computed from a masked column")
                 : new ColumnMasking(column.Name, MaskAction.CheckComputed, SensitiveDataType.FreeText,
-                    "computed value; numbers pass, text is masked as free text");
+                    "computed value; numbers pass, text is masked as free text", grant.Requirements);
         }
 
         var table = session.FindListed(column.Table!);
@@ -55,9 +55,12 @@ internal sealed class ColumnPlanner(TableReviewer reviewer)
         var type = config.CategoryFor(column.Column!);
         var source = $"from {table.Qualified}.{column.Column}";
 
-        if (!type.IsSensitive())
+        // A type the caller's privacy standards let stay (a diagnosis code under HIPAA alone) passes, but each value is
+        // still checked, so one stray SSN in it is masked.
+        if (!grant.Requirements.Masks(type))
         {
-            return new ColumnMasking(column.Name, MaskAction.CheckValues, type, $"{source}; reviewed as {type}, values checked");
+            return new ColumnMasking(column.Name, MaskAction.CheckValues, type,
+                $"{source}; reviewed as {type}, which {string.Join(", ", grant.Standards.Order())} let stay; values checked", grant.Requirements);
         }
 
         return grant.Shows(type)

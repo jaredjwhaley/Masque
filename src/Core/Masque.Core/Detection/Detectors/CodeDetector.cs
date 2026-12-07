@@ -11,7 +11,9 @@ public sealed class CodeDetector() : SensitiveDataDetector(
     [
         "code", "status", "type", "frequency", "freq", "state", "gender", "sex", "flag", "category", "dept",
         "department", "language", "lang",
-    ])
+    ],
+    // Diagnosis codes look like any code but are health data, a type of their own (DiagnosisCodeDetector).
+    headerExclusions: ["diagnosis", "dx", "icd", "icd9", "icd10", "diag"])
 {
     private const int MaxCodeLength = 20;
     private const int MinDistinctCodesAllowed = 10;

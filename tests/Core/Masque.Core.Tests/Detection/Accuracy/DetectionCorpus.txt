@@ -132,7 +132,7 @@ Code | Gender | F; M; F; M; X
 Code | Sex | Female; Male; Female; Male
 Code | EmpType | FT; PT; FT; FT
 Code | Plan Code | PPO; HMO; PPO; HDHP; PPO
-Code | Dx Code | E11.9; I10; E11.9; J45.909
+DiagnosisCode | Dx Code | E11.9; I10; E11.9; J45.909
 Code | Claim Status | Paid; Denied; Paid; Pending
 Code | Flag | Y; N; Y; Y
 Code | Marital Status | Married; Single; Married
@@ -167,14 +167,13 @@ Identifier | CreatedBy | psmith; lnguyen; psmith
 Identifier | Device ID | A1B2C3; D4E5F6
 Age | Patient Age | 34; 91; 57
 Year | Svc Year | 2023; 2024; 2024
-Year | Birth Year | 1980; 1975; 1990
+BirthYear | Birth Year | 1980; 1975; 1990
 Money | Copay | $25.00; $40.00; $25.00
 Money | Deductible | 500; 1000; 1500
 Code | Dept | ER; ICU; ER; OR
 Code | Language | EN; ES; EN; VI
 City | Col3 | Dallas; Houston; Austin; Dallas
 County | CNTY | Dallas; Travis; Harris
-DateOfBirth | BDay | 01/02/1980; 11/30/1975
 Name | Col9 | Pat Smith; Lee Nguyen; Sam Garcia
 Name | Attending Physician | Dr. Pat Smith; Dr. Lee Nguyen
 Name | Rate | Pat Smith; Lee Kim
@@ -183,3 +182,6 @@ SpecialCategory | Religion | Catholic; Baptist; None
 Phone | ContactPhone | 214-555-0101; 972-555-0199
 Date | Visit Date | 2024-01-05; 2024-02-11
 Safe | Visit Count | 3; 5; 1
+BirthYear | YOB | 1980; 1931; 1975
+DiagnosisCode | Primary Diagnosis | E11.9; Z00.00; I10
+DiagnosisCode | ICD10 | S72.001A; J45.909

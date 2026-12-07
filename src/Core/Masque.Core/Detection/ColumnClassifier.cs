@@ -1,3 +1,5 @@
+using Masque.Core.Policy;
+
 namespace Masque.Core.Detection;
 
 /// <summary>
@@ -13,9 +15,9 @@ public sealed class ColumnClassifier
     [
         SensitiveDataType.Ssn, SensitiveDataType.CreditCard, SensitiveDataType.DateOfBirth, SensitiveDataType.Name,
         SensitiveDataType.Email, SensitiveDataType.Phone, SensitiveDataType.IpAddress, SensitiveDataType.Url,
-        SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.StreetAddress,
+        SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.DiagnosisCode, SensitiveDataType.StreetAddress,
         SensitiveDataType.AddressUnit, SensitiveDataType.City, SensitiveDataType.County, SensitiveDataType.Zip,
-        SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.Age, SensitiveDataType.Date,
+        SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.BirthYear, SensitiveDataType.Age, SensitiveDataType.Date,
         SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.State, SensitiveDataType.Country,
         SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
@@ -45,7 +47,7 @@ public sealed class ColumnClassifier
         new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
         new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
         new CreditCardDetector(), new IpAddressDetector(), new UrlDetector(), new VehicleIdDetector(),
-        new SpecialCategoryDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
+        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
         new CodeDetector(),
     ];
 
@@ -103,7 +105,7 @@ public sealed class ColumnClassifier
         return typesNamed > 1 ? DetectionConfidence.Medium : DetectionConfidence.High;
     }
 
-    /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money, Code, State or Country.</summary>
+    /// <summary>Whether a column holds sensitive data: its classified type is masked under the strictest standards.</summary>
     /// <param name="header">The column header.</param>
     /// <param name="samples">A sample of the column's values.</param>
     /// <returns><see langword="true"/> when the column must be masked by default, including when nothing is known.</returns>
@@ -113,8 +115,21 @@ public sealed class ColumnClassifier
     /// <summary>Whether one value on its own has a distinctive sensitive shape, such as an SSN or an email address.</summary>
     /// <param name="value">One value; null and blank are never sensitive.</param>
     /// <returns><see langword="true"/> when any detector flags the value.</returns>
-    public bool LooksLikeSensitiveValue(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && _detectors.Any(d => d.MatchesValue(value));
+    public bool LooksLikeSensitiveValue(string? value) => LooksLikeSensitiveValue(value, MaskingRequirements.Strictest);
+
+    /// <summary>
+    /// Whether one value on its own has a distinctive shape of a type the given standards require masked: under PCI
+    /// DSS alone an email address passes, a card number doesn't.
+    /// </summary>
+    /// <param name="value">One value; null and blank are never sensitive.</param>
+    /// <param name="requirements">What the caller's standards require masked.</param>
+    /// <returns><see langword="true"/> when a detector of a masked type flags the value.</returns>
+    public bool LooksLikeSensitiveValue(string? value, MaskingRequirements requirements)
+    {
+        ArgumentNullException.ThrowIfNull(requirements);
+        return !string.IsNullOrWhiteSpace(value)
+            && _detectors.Any(detector => requirements.Masks(detector.Type) && detector.MatchesValue(value));
+    }
 
     private static void AddIfPresent(List<ColumnVote> votes, ColumnVote? vote)
     {

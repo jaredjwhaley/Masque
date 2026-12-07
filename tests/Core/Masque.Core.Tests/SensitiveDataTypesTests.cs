@@ -21,6 +21,7 @@ public class SensitiveDataTypesTests
         SensitiveDataType.Phone, SensitiveDataType.Identifier, SensitiveDataType.Money, SensitiveDataType.Code,
         SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.Age, SensitiveDataType.SpecialCategory,
         SensitiveDataType.CreditCard, SensitiveDataType.IpAddress, SensitiveDataType.Url, SensitiveDataType.VehicleId,
+        SensitiveDataType.BirthYear, SensitiveDataType.DiagnosisCode,
     ];
 
     /// <summary>Each address part reports Address as its group.</summary>
