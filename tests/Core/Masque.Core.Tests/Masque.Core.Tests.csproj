@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Detection\Accuracy\DetectionCorpus.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\..\src\Core\Masque.Core\Masque.Core.csproj" />
   </ItemGroup>
 

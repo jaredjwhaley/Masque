@@ -116,11 +116,17 @@ A policy file says, for each caller, which sensitive types they see raw and whet
   "rules": [ { "name": "hr", "users": [], "groups": ["CONTOSO\\HR"], "rawTypes": ["Name"], "canWrite": true } ] }
 ```
 
+**Groups:** `"Address"` in `rawTypes` grants the whole address: `StreetAddress`, `AddressUnit`, `City`, `County`, `State`, `Country` and `Zip`. Name a single part (`"City"`) to grant only that part. `State` and `Country` are never masked: HIPAA Safe Harbor only removes places smaller than a state. Since 2026-12-07, a policy granting `Address` also shows ZIP codes raw.
+
 Masque reads the machine-wide file an administrator controls (`%ProgramData%\Masque\policy.json`) if it exists, else the user's own (`policy.json` in the Masque folder), else applies a locked policy: nothing raw, no writes. A file that can't be read stops Masque rather than being guessed at.
 
 ## Table configs
 
-Each table shape (its set of column headers) gets a config file in the configs folder, listing every column's category and why. Masque proposes one the first time it sees a shape, from the headers and a sample of values; nothing is returned from that table until a person reviews it and sets `"reviewedByPerson": true` (or runs `masque --accept` for a CSV file). Anything the detectors can't place is masked as free text ("fail closed").
+Each table shape (its set of column headers) gets a config file in the configs folder, listing every column's category and why. Masque proposes one the first time it sees a shape, from the headers and a sample of values; nothing is returned from that table until a person reviews it and sets `"reviewedByPerson": true` (or runs `masque --accept` for a CSV file). Anything the detectors can't place is masked as free text ("fail closed"). A guess the detectors aren't sure of says so in its reason ("low confidence, please check: ..."), so the review starts with those columns.
+
+**Privacy standards:** a policy file's `"standards"` list (`HipaaSafeHarbor`, `PciDss`, `Gdpr`) says which laws the data falls under; Masque masks what any of them requires and keeps the rest. Leaving it out applies all of them. A connection (`WithMasque(gate, additionalStandards: [...])`), an EF Core context, a command (`AdditionalStandards`) or an MCP query (`standards`) may add standards, never remove them. Under HIPAA alone, diagnosis codes and race pass; GDPR masks them. Birth years 90+ years back are grouped ("1936 or earlier").
+
+Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, years (`Year`), short codes, money, and ages up to 89 (`Age`; 90 and over become `90+`). Race, ethnicity, religion and similar GDPR special categories are masked (`SpecialCategory`). Card numbers (Luhn check), VINs (check digit), IP addresses and URLs are recognized by their values; person names and US cities by public-domain Census lists.
 
 ## Query tables through an assistant
 

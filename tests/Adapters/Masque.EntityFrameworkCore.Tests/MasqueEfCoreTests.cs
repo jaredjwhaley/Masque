@@ -1,4 +1,5 @@
 using Masque.Core;
+using Masque.Core.Policy;
 using Masque.Core.Query;
 using Masque.EntityFrameworkCore.Tests.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,21 @@ public sealed class MasqueEfCoreTests
     }
 
     /// <summary>Async queries are masked the same way as sync ones.</summary>
+    /// <summary>
+    /// Under a PCI DSS-only policy an email isn't protected and comes back raw; a context that adds GDPR masks it.
+    /// </summary>
+    [Fact]
+    public void Context_can_add_a_standard()
+    {
+        using var harness = new EfHarness();
+        var gate = harness.Gate(standards: [PrivacyStandard.PciDss]);
+        using var plainContext = harness.Context(gate);
+        using var stricterContext = harness.Context(gate, additionalStandards: [PrivacyStandard.Gdpr]);
+
+        plainContext.People.AsNoTracking().Single(p => p.Id == 1).Email.ShouldBe(AliceEmail);
+        stricterContext.People.AsNoTracking().Single(p => p.Id == 1).Email.ShouldNotBe(AliceEmail);
+    }
+
     [Fact]
     public async Task Async_linq_results_are_masked()
     {

@@ -13,7 +13,8 @@ public sealed class PolicyException(string message) : Exception(message);
 /// <remarks>
 /// File shape:
 /// <code>
-/// { "default": { "rawTypes": [], "canWrite": false },
+/// { "standards": ["HipaaSafeHarbor", "PciDss"],
+///   "default": { "rawTypes": [], "canWrite": false },
 ///   "rules": [ { "name": "hr", "users": [], "groups": ["CONTOSO\\HR"], "rawTypes": ["Name"], "canWrite": true } ] }
 /// </code>
 /// </remarks>
@@ -60,11 +61,13 @@ public static class PolicyStore
         Load(machinePath) ?? Load(userPath) ?? MaskingPolicy.Locked;
 
     /// <summary>The JSON shape of a policy file.</summary>
-    private sealed record PolicyFile(GrantEntry? Default, IReadOnlyList<RuleEntry>? Rules)
+    /// <remarks>Leaving out <c>standards</c> applies every standard, the strictest choice.</remarks>
+    private sealed record PolicyFile(IReadOnlyList<PrivacyStandard>? Standards, GrantEntry? Default, IReadOnlyList<RuleEntry>? Rules)
     {
         public MaskingPolicy ToPolicy() => new(
             (Rules ?? []).Select(rule => rule.ToRule()).ToList(),
-            Default?.ToGrant() ?? AccessGrant.None);
+            (Default?.ToGrant() ?? AccessGrant.None).UnderStandards(Standards),
+            Standards);
     }
 
     /// <summary>The JSON shape of a grant.</summary>

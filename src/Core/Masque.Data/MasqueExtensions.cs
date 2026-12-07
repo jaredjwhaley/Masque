@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Masque.Core;
+using Masque.Core.Policy;
 using Masque.Data;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -37,11 +38,14 @@ namespace Masque.Data
         /// <param name="connection">The raw connection; the wrapper owns it from now on.</param>
         /// <param name="gate">The application's gate.</param>
         /// <param name="allowRaw">Raw types to allow on this connection; narrows the policy, never widens it.</param>
+        /// <param name="additionalStandards">Privacy standards to add to the policy's on this connection; they only mask more.</param>
         /// <returns>The wrapped connection.</returns>
-        public static MaskingDbConnection WithMasque(this DbConnection connection, MasqueGate gate, IEnumerable<SensitiveDataType>? allowRaw = null)
+        public static MaskingDbConnection WithMasque(
+            this DbConnection connection, MasqueGate gate, IEnumerable<SensitiveDataType>? allowRaw = null,
+            IEnumerable<PrivacyStandard>? additionalStandards = null)
         {
             ArgumentNullException.ThrowIfNull(gate);
-            return gate.Wrap(connection, allowRaw);
+            return gate.Wrap(connection, allowRaw, additionalStandards);
         }
     }
 }

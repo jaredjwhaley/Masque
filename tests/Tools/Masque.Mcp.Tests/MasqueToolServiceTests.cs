@@ -379,6 +379,34 @@ public sealed class MasqueToolServiceTests : IDisposable
         ShouldHoldNoRealValues(reply);
     }
 
+    /// <summary>
+    /// Under a PCI DSS-only policy an email address isn't protected, so it comes back raw; adding GDPR for one query
+    /// masks it again.
+    /// </summary>
+    [Fact]
+    public void Query_Standards_AddToThePolicy()
+    {
+        ClinicSource();
+        using var service = ServiceWithPolicy("""{ "standards": ["PciDss"], "default": { "rawTypes": [], "canWrite": false } }""");
+        Reviewed(service, "clinic");
+
+        service.Query("clinic", "SELECT Email FROM patients", 5).Text.ShouldContain(Email);
+        var stricterReply = service.Query("clinic", "SELECT Email FROM patients", 5, standards: ["Gdpr"]);
+
+        stricterReply.IsError.ShouldBeFalse();
+        ShouldHoldNoRealValues(stricterReply);
+    }
+
+    /// <summary>An unknown standard is an error, so a typo can't quietly leave data under fewer rules than asked.</summary>
+    [Fact]
+    public void Query_UnknownStandard_IsAnError()
+    {
+        var reply = _service.Query(PeopleCsv(), "SELECT PersonId FROM people", 5, standards: ["Hipa"]);
+
+        reply.IsError.ShouldBeTrue();
+        reply.Text.ShouldContain("Hipa");
+    }
+
     /// <summary>An unknown name in allowTypes is an error, so a typo isn't silently ignored.</summary>
     [Fact]
     public void Query_UnknownAllowType_IsAnError()

@@ -104,9 +104,13 @@ public sealed class MasqueGate : IDisposable
     /// <param name="allowRaw">
     /// Raw types to allow on this connection; narrows the caller's policy and never widens it. Null keeps the policy.
     /// </param>
+    /// <param name="additionalStandards">
+    /// Privacy standards to apply on this connection on top of the policy's; they can only mask more. Null adds none.
+    /// </param>
     /// <returns>The wrapper; or <paramref name="connection"/> itself when it is already wrapped.</returns>
     /// <exception cref="NotSupportedException">No dialect handles this kind of connection.</exception>
-    public MaskingDbConnection Wrap(DbConnection connection, IEnumerable<SensitiveDataType>? allowRaw = null)
+    public MaskingDbConnection Wrap(
+        DbConnection connection, IEnumerable<SensitiveDataType>? allowRaw = null, IEnumerable<PrivacyStandard>? additionalStandards = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
 
@@ -115,7 +119,7 @@ public sealed class MasqueGate : IDisposable
             return wrapped;
         }
 
-        return new MaskingDbConnection(this, connection, Attach(connection), CurrentGrant(allowRaw));
+        return new MaskingDbConnection(this, connection, Attach(connection), CurrentGrant(allowRaw, additionalStandards));
     }
 
     /// <summary>Starts Masque's record of a raw connection, using the dialect that handles it.</summary>
@@ -131,10 +135,15 @@ public sealed class MasqueGate : IDisposable
         return new MasqueSession(connection, dialect);
     }
 
-    /// <summary>What the current caller may see raw and whether they may write, narrowed by <paramref name="allowRaw"/>.</summary>
+    /// <summary>
+    /// What the current caller may see raw and whether they may write, narrowed by <paramref name="allowRaw"/> and made
+    /// stricter by <paramref name="additionalStandards"/>.
+    /// </summary>
     /// <param name="allowRaw">Raw types to allow; narrows the caller's policy and never widens it. Null keeps the policy.</param>
+    /// <param name="additionalStandards">Standards to add to the policy's; null adds none.</param>
     /// <returns>The grant.</returns>
-    internal AccessGrant CurrentGrant(IEnumerable<SensitiveDataType>? allowRaw) => _policy.GrantFor(_caller.Current()).Narrow(allowRaw);
+    internal AccessGrant CurrentGrant(IEnumerable<SensitiveDataType>? allowRaw, IEnumerable<PrivacyStandard>? additionalStandards = null) =>
+        _policy.GrantFor(_caller.Current()).Narrow(allowRaw).WithAddedStandards(additionalStandards);
 
     /// <summary>
     /// The columns of one table that are masked for a caller, by column name: sensitive in the table's reviewed
@@ -183,13 +192,18 @@ public sealed class MasqueGate : IDisposable
         }
     }
 
-    /// <summary>Narrows a grant by a command's allow list and any <c>-- masque: allow</c> tags in its SQL.</summary>
+    /// <summary>
+    /// Narrows a grant by a command's allow list and any <c>-- masque: allow</c> tags in its SQL, and adds the
+    /// command's extra standards.
+    /// </summary>
     /// <param name="grant">The connection's grant.</param>
     /// <param name="commandAllow">The command's allow list, or null.</param>
     /// <param name="commandText">The SQL text.</param>
+    /// <param name="commandStandards">Standards the command adds, or null.</param>
     /// <returns>The command's grant.</returns>
-    internal static AccessGrant GrantFor(AccessGrant grant, IEnumerable<SensitiveDataType>? commandAllow, string? commandText) =>
-        grant.Narrow(commandAllow).Narrow(AllowTag.Parse(commandText));
+    internal static AccessGrant GrantFor(
+        AccessGrant grant, IEnumerable<SensitiveDataType>? commandAllow, string? commandText, IEnumerable<PrivacyStandard>? commandStandards = null) =>
+        grant.Narrow(commandAllow).Narrow(AllowTag.Parse(commandText)).WithAddedStandards(commandStandards);
 
     /// <summary>
     /// Checks a statement and readies the raw command to run it: refuses what the caller may not do, loads reviewed
@@ -295,7 +309,7 @@ public sealed class MasqueGate : IDisposable
             return;
         }
 
-        foreach (var rule in config.Columns.Where(columnRule => columnRule.Category.IsSensitive() && !grant.Shows(columnRule.Category)))
+        foreach (var rule in config.Columns.Where(columnRule => !grant.Shows(columnRule.Category)))
         {
             // The same column name with different types in two tables: free text covers either, and tokens of
             // either type can't be resolved by mistake.

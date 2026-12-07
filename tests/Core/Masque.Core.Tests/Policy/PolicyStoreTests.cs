@@ -39,6 +39,17 @@ public sealed class PolicyStoreTests : IDisposable
         rule.CanWrite.ShouldBeTrue();
     }
 
+    /// <summary>The file's standards are read by name; leaving them out applies every standard.</summary>
+    [Fact]
+    public void Load_ReadsStandards()
+    {
+        var withStandards = Write("hipaa.json", """{ "standards": ["HipaaSafeHarbor", "PciDss"], "default": { "rawTypes": [] } }""");
+        var withoutStandards = Write("plain.json", """{ "default": { "rawTypes": [] } }""");
+
+        PolicyStore.Load(withStandards).ShouldNotBeNull().Standards.ShouldBe([PrivacyStandard.HipaaSafeHarbor, PrivacyStandard.PciDss]);
+        PolicyStore.Load(withoutStandards).ShouldNotBeNull().Default.Standards.Count.ShouldBe(Enum.GetValues<PrivacyStandard>().Length);
+    }
+
     /// <summary>No file means no policy from that place.</summary>
     [Fact]
     public void Load_MissingFile_ReturnsNull()

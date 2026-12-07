@@ -1,3 +1,4 @@
+using Masque.Core.Rules;
 using Masque.Core.Tests.TestSupport;
 using Masque.Core.Vault;
 
@@ -78,9 +79,47 @@ public class TokenizerTests
     [InlineData(SensitiveDataType.Safe, "Active")]
     [InlineData(SensitiveDataType.Money, "1,234.56")]
     [InlineData(SensitiveDataType.Code, "BW")]
+    [InlineData(SensitiveDataType.State, "TX")]
+    [InlineData(SensitiveDataType.Country, "Canada")]
+    [InlineData(SensitiveDataType.Year, "2024")]
     public void Tokenize_PassThroughCategory_ReturnsInputUnchanged(SensitiveDataType category, string value)
     {
         CreateDefault().Tokenize(category, value).ShouldBe(value);
+    }
+
+    /// <summary>Safe Harbor: ages up to 89 may stay; 90 and over are grouped as "90+"; anything else is starred out.</summary>
+    [Theory]
+    [InlineData("34", "34")]
+    [InlineData("89", "89")]
+    [InlineData("90", "90+")]
+    [InlineData("104", "90+")]
+    [InlineData("thirty", "**")]
+    public void Tokenize_Age_KeepsUnder90AndGroupsTheRest(string value, string expected)
+    {
+        CreateDefault().Tokenize(SensitiveDataType.Age, value).ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// Birth years follow Safe Harbor's rule for years "indicative of" an age over 89: in 2026 a person born in 1936 or
+    /// earlier may be 90, so those years become one group; later years stay as they are.
+    /// </summary>
+    [Theory]
+    [InlineData("1980", "1980")]
+    [InlineData("1937", "1937")]
+    [InlineData("1936", "1936 or earlier")]
+    [InlineData("1901", "1936 or earlier")]
+    [InlineData("eighty", "**")]
+    public void Tokenize_BirthYear_GroupsYearsThatCouldMeanNinetyOrOlder(string value, string expected)
+    {
+        var rule = new BirthYearRule(new FixedTimeProvider(new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero)));
+
+        rule.CreateToken(rule.Normalize(value), new SeededRandomSource(1), attempt: 0).ShouldBe(expected);
+    }
+
+    /// <summary>A clock stuck at one moment, so the birth-year cutoff doesn't move with the calendar.</summary>
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     [Fact]

@@ -6,6 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Census name and place lists (public domain), read by ReferenceLists. -->
+    <EmbeddedResource Include="Detection\Data\*.txt" LogicalName="Masque.Core.Detection.Data.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Masque.Core.Tests" />
   </ItemGroup>
 

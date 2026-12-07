@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Masque.Core;
 using Masque.Core.Detection;
 using Masque.Core.Tables;
@@ -38,8 +39,10 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
         {
             MaskAction.PassThrough => (SensitiveDataType?)null,
             MaskAction.Tokenize => masking.Type,
-            MaskAction.CheckValues => NeedsMasking(masking.Type, CellText.From(value)) ? SensitiveDataType.FreeText : null,
-            _ => IsNumber(value) && !classifier.LooksLikeSensitiveValue(CellText.From(value)) ? null : SensitiveDataType.FreeText,
+            MaskAction.CheckValues => NeedsMasking(masking, CellText.From(value)) ? SensitiveDataType.FreeText : null,
+            _ => IsNumber(value) && !classifier.LooksLikeSensitiveValue(CellText.From(value), masking.EffectiveRequirements)
+                ? null
+                : SensitiveDataType.FreeText,
         };
 
         if (type is null)
@@ -128,22 +131,28 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
     }
 
     /// <summary>Whether a value in a column reviewed as not sensitive must be masked anyway.</summary>
-    private bool NeedsMasking(SensitiveDataType type, string? text)
+    private bool NeedsMasking(ColumnMasking masking, string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             return false;
         }
 
-        if (classifier.LooksLikeSensitiveValue(text))
+        if (classifier.LooksLikeSensitiveValue(text, masking.EffectiveRequirements))
         {
             return true;
         }
 
-        return type switch
+        // Each kept type re-checks that the value still looks like that type; anything else fails closed.
+        return masking.Type switch
         {
             SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([text]),
-            SensitiveDataType.Code => !CodeDetector.LooksLikeCode([text]),
+            SensitiveDataType.Code => !CodeDetector.IsCodeValue(text),
+            SensitiveDataType.State => !StateDetector.IsStateOrTerritory(text),
+            SensitiveDataType.Country => !CountryDetector.IsCountry(text),
+            SensitiveDataType.Year or SensitiveDataType.BirthYear => !YearDetector.IsYear(text),
+            SensitiveDataType.DiagnosisCode => !DiagnosisCodeDetector.IsDiagnosisCode(text),
+            SensitiveDataType.Age => !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _),
             _ => false,
         };
     }

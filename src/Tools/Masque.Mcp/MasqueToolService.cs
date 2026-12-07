@@ -93,8 +93,10 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     /// <param name="sql">One SELECT statement.</param>
     /// <param name="maxRows">The most rows to return, 1 to <see cref="MaxRowsLimit"/>.</param>
     /// <param name="allowTypes">Raw types to allow for this query; narrows the policy, never widens it.</param>
+    /// <param name="standards">Privacy standards to add to the policy's for this query; they can only mask more.</param>
     /// <returns>The reply.</returns>
-    public ToolReply Query(string source, string sql, int maxRows, IReadOnlyList<string>? allowTypes = null) => Guarded(() =>
+    public ToolReply Query(
+        string source, string sql, int maxRows, IReadOnlyList<string>? allowTypes = null, IReadOnlyList<string>? standards = null) => Guarded(() =>
     {
         // Check the SQL before loading anything, so a refused query costs nothing.
         if (SqlStatement.Parse(sql).Kind != StatementKind.Select)
@@ -103,11 +105,13 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
         }
 
         var allowed = ParseTypes(allowTypes);
+        var addedStandards = ParseNames<PrivacyStandard>(standards, "standards");
         using var opened = sources.Open(source);
         using var connection = gate.Wrap(opened.Connection);
         using var command = (MaskingDbCommand)connection.CreateCommand();
         command.CommandText = sql;
         command.AllowedRawTypes = allowed;
+        command.AdditionalStandards = addedStandards;
 
         try
         {
@@ -190,26 +194,38 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     }
 
     /// <summary>Reads the assistant's allow list; an unknown name is an error so a typo isn't silently ignored.</summary>
-    private static HashSet<SensitiveDataType>? ParseTypes(IReadOnlyList<string>? names)
+    private static HashSet<SensitiveDataType>? ParseTypes(IReadOnlyList<string>? names) => ParseNames<SensitiveDataType>(names, "allowTypes");
+
+    /// <summary>
+    /// Reads a list of enum member names from the assistant (case ignored). An unknown name, or a bare number (which
+    /// <see cref="Enum.TryParse{TEnum}(string?, bool, out TEnum)"/> would otherwise accept), is an error naming the
+    /// valid choices, so a typo isn't silently ignored.
+    /// </summary>
+    /// <typeparam name="TEnum">The enum the names belong to.</typeparam>
+    /// <param name="names">The names, or null.</param>
+    /// <param name="parameterName">The tool parameter, for the error message.</param>
+    /// <returns>The parsed members, or null when <paramref name="names"/> is null.</returns>
+    private static HashSet<TEnum>? ParseNames<TEnum>(IReadOnlyList<string>? names, string parameterName)
+        where TEnum : struct, Enum
     {
         if (names is null)
         {
             return null;
         }
 
-        var types = new HashSet<SensitiveDataType>();
+        var members = new HashSet<TEnum>();
         foreach (var name in names)
         {
-            if (name.All(char.IsDigit) || !Enum.TryParse<SensitiveDataType>(name, ignoreCase: true, out var type) || !Enum.IsDefined(type))
+            if (name.All(char.IsDigit) || !Enum.TryParse<TEnum>(name, ignoreCase: true, out var member) || !Enum.IsDefined(member))
             {
                 throw new QueryRejectedException(
-                    $"Unknown type {name} in allowTypes. Use any of: {string.Join(", ", Enum.GetNames<SensitiveDataType>())}.");
+                    $"Unknown value {name} in {parameterName}. Use any of: {string.Join(", ", Enum.GetNames<TEnum>())}.");
             }
 
-            types.Add(type);
+            members.Add(member);
         }
 
-        return types;
+        return members;
     }
 
     private static ToolReply Error(string message) => new($"Error: {message}", IsError: true);

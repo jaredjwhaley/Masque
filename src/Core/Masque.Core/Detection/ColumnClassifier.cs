@@ -1,3 +1,5 @@
+using Masque.Core.Policy;
+
 namespace Masque.Core.Detection;
 
 /// <summary>
@@ -11,10 +13,13 @@ public sealed class ColumnClassifier
     /// <summary>Most sensitive first: when votes disagree, the earlier type wins. Unlisted types rank last.</summary>
     private static readonly SensitiveDataType[] SensitivityOrder =
     [
-        SensitiveDataType.Ssn, SensitiveDataType.DateOfBirth, SensitiveDataType.Name, SensitiveDataType.Email,
-        SensitiveDataType.Phone, SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.Date,
-        SensitiveDataType.Zip, SensitiveDataType.FreeText, SensitiveDataType.Code, SensitiveDataType.Money,
-        SensitiveDataType.Safe,
+        SensitiveDataType.Ssn, SensitiveDataType.CreditCard, SensitiveDataType.DateOfBirth, SensitiveDataType.Name,
+        SensitiveDataType.Email, SensitiveDataType.Phone, SensitiveDataType.IpAddress, SensitiveDataType.Url,
+        SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.DiagnosisCode, SensitiveDataType.StreetAddress,
+        SensitiveDataType.AddressUnit, SensitiveDataType.City, SensitiveDataType.County, SensitiveDataType.Zip,
+        SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.BirthYear, SensitiveDataType.Age, SensitiveDataType.Date,
+        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
 
     private readonly IReadOnlyList<ISensitiveDataDetector> _detectors;
@@ -39,7 +44,10 @@ public sealed class ColumnClassifier
     public static IReadOnlyList<ISensitiveDataDetector> DefaultDetectors() =>
     [
         new SsnDetector(), new DateOfBirthDetector(), new NameDetector(), new EmailDetector(), new PhoneDetector(),
-        new ZipDetector(), new AddressDetector(), new IdentifierDetector(), new DateDetector(), new MoneyDetector(),
+        new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
+        new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
+        new CreditCardDetector(), new IpAddressDetector(), new UrlDetector(), new VehicleIdDetector(),
+        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
         new CodeDetector(),
     ];
 
@@ -73,14 +81,31 @@ public sealed class ColumnClassifier
 
         if (candidateVotes.Count == 0)
         {
-            return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text");
+            return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text",
+                DetectionConfidence.Low);
         }
 
-        var winningVote = candidateVotes.OrderBy(v => Rank(v.Category)).First();
-        return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason);
+        var remainingVotes = WithoutGroupsThatHaveAPart(candidateVotes).ToList();
+        var winningVote = remainingVotes.OrderBy(v => Rank(v.Category)).First();
+        return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason, ConfidenceOf(strongVotes.Count > 0, remainingVotes));
     }
 
-    /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money or Code.</summary>
+    /// <summary>
+    /// How sure the guess is: Low when only weak evidence (or none) backed it, Medium when strong votes named
+    /// different types and sensitivity broke the tie, High when the strong evidence agreed.
+    /// </summary>
+    private static DetectionConfidence ConfidenceOf(bool hadStrongVotes, IReadOnlyList<ColumnVote> remainingVotes)
+    {
+        if (!hadStrongVotes)
+        {
+            return DetectionConfidence.Low;
+        }
+
+        var typesNamed = remainingVotes.Select(vote => vote.Category).Distinct().Count();
+        return typesNamed > 1 ? DetectionConfidence.Medium : DetectionConfidence.High;
+    }
+
+    /// <summary>Whether a column holds sensitive data: its classified type is masked under the strictest standards.</summary>
     /// <param name="header">The column header.</param>
     /// <param name="samples">A sample of the column's values.</param>
     /// <returns><see langword="true"/> when the column must be masked by default, including when nothing is known.</returns>
@@ -90,8 +115,21 @@ public sealed class ColumnClassifier
     /// <summary>Whether one value on its own has a distinctive sensitive shape, such as an SSN or an email address.</summary>
     /// <param name="value">One value; null and blank are never sensitive.</param>
     /// <returns><see langword="true"/> when any detector flags the value.</returns>
-    public bool LooksLikeSensitiveValue(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && _detectors.Any(d => d.MatchesValue(value));
+    public bool LooksLikeSensitiveValue(string? value) => LooksLikeSensitiveValue(value, MaskingRequirements.Strictest);
+
+    /// <summary>
+    /// Whether one value on its own has a distinctive shape of a type the given standards require masked: under PCI
+    /// DSS alone an email address passes, a card number doesn't.
+    /// </summary>
+    /// <param name="value">One value; null and blank are never sensitive.</param>
+    /// <param name="requirements">What the caller's standards require masked.</param>
+    /// <returns><see langword="true"/> when a detector of a masked type flags the value.</returns>
+    public bool LooksLikeSensitiveValue(string? value, MaskingRequirements requirements)
+    {
+        ArgumentNullException.ThrowIfNull(requirements);
+        return !string.IsNullOrWhiteSpace(value)
+            && _detectors.Any(detector => requirements.Masks(detector.Type) && detector.MatchesValue(value));
+    }
 
     private static void AddIfPresent(List<ColumnVote> votes, ColumnVote? vote)
     {
@@ -99,6 +137,22 @@ public sealed class ColumnClassifier
         {
             votes.Add(vote);
         }
+    }
+
+    /// <summary>
+    /// Drops a group's vote when a part of that group also voted: a part names the column more precisely than the
+    /// group's general word, so "AddressCity" is a City column, not a whole Address. Parts of a group never compete
+    /// by sensitivity with the group itself.
+    /// </summary>
+    private static IEnumerable<ColumnVote> WithoutGroupsThatHaveAPart(IReadOnlyList<ColumnVote> votes)
+    {
+        // The groups that have at least one of their parts among the votes, e.g. {Address} when City voted.
+        var groupsWithAPartVoting = votes
+            .Where(vote => vote.Category.GroupOf() != vote.Category)
+            .Select(vote => vote.Category.GroupOf())
+            .ToHashSet();
+
+        return votes.Where(vote => !groupsWithAPartVoting.Contains(vote.Category));
     }
 
     private static int Rank(SensitiveDataType type)

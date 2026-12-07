@@ -46,7 +46,7 @@ public sealed class ConfigProposer(ConfigStore store, ColumnClassifier classifie
     {
         var columns = headers
             .Select((header, i) => classifier.Classify(i, header, i < columnSamples.Count ? columnSamples[i] : []))
-            .Select(plan => new ColumnRule(plan.Header, plan.Category, plan.Reason))
+            .Select(plan => new ColumnRule(plan.Header, plan.Category, plan.ReviewReason))
             .ToList();
 
         var config = new MaskConfig(fingerprint, ReviewedByPerson: false, columns);

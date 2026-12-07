@@ -98,21 +98,77 @@ public abstract class SensitiveDataDetector : ISensitiveDataDetector
     /// <returns>The vote, or <see langword="null"/>.</returns>
     protected ColumnVote? VoteIfShared(IReadOnlyList<string> values, Regex pattern, string description, VoteStrength strength)
     {
-        ArgumentNullException.ThrowIfNull(values);
         ArgumentNullException.ThrowIfNull(pattern);
+        return VoteIfShared(values, pattern.IsMatch, description, strength);
+    }
 
-        if (values.Count == 0)
-        {
-            return null;
-        }
+    /// <summary>Returns a vote when at least <see cref="MatchThreshold"/> of the values pass the test.</summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass, such as membership in a list of known values.</param>
+    /// <param name="description">Plural description for the reason.</param>
+    /// <param name="strength">The vote's strength.</param>
+    /// <returns>The vote, or <see langword="null"/>.</returns>
+    protected ColumnVote? VoteIfShared(IReadOnlyList<string> values, Func<string, bool> isMatch, string description, VoteStrength strength)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
 
-        var matchFraction = (double)values.Count(pattern.IsMatch) / values.Count;
-        return matchFraction >= MatchThreshold
+        return SharedByEnough(values, isMatch, out var matchFraction)
             ? new ColumnVote(Type, strength, string.Create(CultureInfo.InvariantCulture, $"{matchFraction:P0} of sampled values look like {description}"))
             : null;
     }
 
-    /// <summary>Long keywords match inside the header; short ones must be a whole word.</summary>
+    /// <summary>Whether at least <see cref="MatchThreshold"/> of the values pass the test.</summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass.</param>
+    /// <param name="matchFraction">The share of values that passed, from 0 to 1.</param>
+    /// <returns><see langword="true"/> when enough values pass; never for an empty list.</returns>
+    protected static bool SharedByEnough(IReadOnlyList<string> values, Func<string, bool> isMatch, out double matchFraction)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
+
+        matchFraction = values.Count == 0 ? 0 : (double)values.Count(isMatch) / values.Count;
+        return values.Count > 0 && matchFraction >= MatchThreshold;
+    }
+
+    /// <summary>
+    /// Whether every value passes the test. Pass-through types (state, country, year) use this rather than
+    /// <see cref="MatchThreshold"/>: one stray value in a column shown raw would leak.
+    /// </summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass.</param>
+    /// <returns><see langword="true"/> when there are values and all pass.</returns>
+    protected static bool AllValuesMatch(IReadOnlyList<string> values, Func<string, bool> isMatch)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
+        return values.Count > 0 && values.All(isMatch);
+    }
+
+    /// <summary>Whether a header contains any of the keywords, by the same matching rules as the header keywords.</summary>
+    /// <param name="header">The column header.</param>
+    /// <param name="keywords">Lowercase keywords; five letters or more match inside words, shorter ones whole words only.</param>
+    /// <returns><see langword="true"/> when any keyword matches.</returns>
+    protected static bool HeaderContainsAny(string header, IReadOnlyList<string> keywords)
+    {
+        ArgumentNullException.ThrowIfNull(keywords);
+        if (string.IsNullOrWhiteSpace(header))
+        {
+            return false;
+        }
+
+        var normalized = HeaderText.Normalize(header);
+        var words = HeaderText.Words(header);
+        return keywords.Any(keyword => Matches(keyword, normalized, words));
+    }
+
+    /// <summary>
+    /// Long keywords match inside the header; short ones must be a whole word, or the whole header (so "BDay",
+    /// which splits into "b" and "day", still matches "bday").
+    /// </summary>
     private static bool Matches(string keyword, string normalized, IReadOnlyList<string> words) =>
-        keyword.Length >= SubstringKeywordLength ? normalized.Contains(keyword, StringComparison.Ordinal) : words.Contains(keyword);
+        keyword.Length >= SubstringKeywordLength
+            ? normalized.Contains(keyword, StringComparison.Ordinal)
+            : words.Contains(keyword) || normalized == keyword;
 }

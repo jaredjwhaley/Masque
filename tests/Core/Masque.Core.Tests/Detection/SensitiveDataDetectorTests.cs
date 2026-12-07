@@ -48,8 +48,20 @@ public partial class SensitiveDataDetectorTests
     [InlineData("mobile_number", SensitiveDataType.Phone)]
     [InlineData("ZIP", SensitiveDataType.Zip)]
     [InlineData("PostalCode", SensitiveDataType.Zip)]
-    [InlineData("Address1", SensitiveDataType.Address)]
-    [InlineData("City", SensitiveDataType.Address)]
+    [InlineData("MailingAddress", SensitiveDataType.Address)]
+    [InlineData("Address1", SensitiveDataType.StreetAddress)]
+    [InlineData("Address Line 1", SensitiveDataType.StreetAddress)]
+    [InlineData("Street", SensitiveDataType.StreetAddress)]
+    [InlineData("Address2", SensitiveDataType.AddressUnit)]
+    [InlineData("Apt", SensitiveDataType.AddressUnit)]
+    [InlineData("Suite", SensitiveDataType.AddressUnit)]
+    [InlineData("City", SensitiveDataType.City)]
+    [InlineData("Town", SensitiveDataType.City)]
+    [InlineData("County", SensitiveDataType.County)]
+    [InlineData("Parish", SensitiveDataType.County)]
+    [InlineData("State", SensitiveDataType.State)]
+    [InlineData("Province", SensitiveDataType.State)]
+    [InlineData("Country", SensitiveDataType.Country)]
     [InlineData("EmployeeID", SensitiveDataType.Identifier)]
     [InlineData("member_no", SensitiveDataType.Identifier)]
     [InlineData("AccountNumber", SensitiveDataType.Identifier)]
@@ -71,6 +83,19 @@ public partial class SensitiveDataDetectorTests
     public void CheckHeader_UnknownHeader_GivesNoVotes(string header)
     {
         HeaderVotes(header).ShouldBeEmpty();
+    }
+
+    /// <summary>Exclusion words keep look-alike headers from voting for an address part.</summary>
+    [Theory]
+    [InlineData("UnitPrice", SensitiveDataType.AddressUnit)]
+    [InlineData("BusinessUnit", SensitiveDataType.AddressUnit)]
+    [InlineData("RealEstateValue", SensitiveDataType.State)]
+    [InlineData("StatementDate", SensitiveDataType.State)]
+    [InlineData("CityName", SensitiveDataType.Name)]
+    [InlineData("StateName", SensitiveDataType.Name)]
+    public void CheckHeader_LookAlikeHeader_DoesNotVoteForThatType(string header, SensitiveDataType notExpected)
+    {
+        HeaderVotes(header).Select(v => v.Category).ShouldNotContain(notExpected);
     }
 
     /// <summary>An exclusion word cancels a keyword: a company name is not a person's name.</summary>
