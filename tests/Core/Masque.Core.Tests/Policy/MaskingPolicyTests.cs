@@ -103,11 +103,21 @@ public class MaskingPolicyTests
         grant.Shows(SensitiveDataType.County).ShouldBeTrue();
     }
 
-    /// <summary>Granting Address does not widen to ZIP codes, which were never part of an Address grant.</summary>
+    /// <summary>
+    /// ZIP is part of a mailing address, so granting Address shows it too; a caller who sees street and city already
+    /// sees a more precise location than the ZIP gives.
+    /// </summary>
     [Fact]
-    public void Shows_AddressGranted_DoesNotShowZip()
+    public void Shows_AddressGranted_ShowsZip()
     {
-        new AccessGrant([SensitiveDataType.Address], canWrite: false).Shows(SensitiveDataType.Zip).ShouldBeFalse();
+        new AccessGrant([SensitiveDataType.Address], canWrite: false).Shows(SensitiveDataType.Zip).ShouldBeTrue();
+    }
+
+    /// <summary>Granting one part (City) never shows ZIP; only the whole Address group or Zip itself does.</summary>
+    [Fact]
+    public void Shows_CityGranted_DoesNotShowZip()
+    {
+        new AccessGrant([SensitiveDataType.City], canWrite: false).Shows(SensitiveDataType.Zip).ShouldBeFalse();
     }
 
     /// <summary>Granting one part shows only that part, not the rest of the address.</summary>

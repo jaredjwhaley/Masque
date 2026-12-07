@@ -54,8 +54,8 @@ public enum SensitiveDataType
     Country,
 
     /// <summary>
-    /// US ZIP code. Deliberately not in the <see cref="Address"/> group: it has its own Safe Harbor rule (keep three
-    /// digits), and policies that granted Address before the parts existed never showed ZIP codes raw.
+    /// US ZIP code. Part of the <see cref="Address"/> group: a caller granted Address already sees street and city, a
+    /// more precise location than the ZIP. When not granted it keeps its own Safe Harbor rule (first three digits).
     /// </summary>
     Zip,
 
@@ -102,7 +102,8 @@ public static class SensitiveDataTypes
     public static SensitiveDataType GroupOf(this SensitiveDataType type) => type switch
     {
         SensitiveDataType.StreetAddress or SensitiveDataType.AddressUnit or SensitiveDataType.City
-            or SensitiveDataType.County or SensitiveDataType.State or SensitiveDataType.Country => SensitiveDataType.Address,
+            or SensitiveDataType.County or SensitiveDataType.State or SensitiveDataType.Country
+            or SensitiveDataType.Zip => SensitiveDataType.Address,
         _ => type,
     };
 

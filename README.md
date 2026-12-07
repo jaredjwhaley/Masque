@@ -116,6 +116,8 @@ A policy file says, for each caller, which sensitive types they see raw and whet
   "rules": [ { "name": "hr", "users": [], "groups": ["CONTOSO\\HR"], "rawTypes": ["Name"], "canWrite": true } ] }
 ```
 
+**Groups:** `"Address"` in `rawTypes` grants the whole address: `StreetAddress`, `AddressUnit`, `City`, `County`, `State`, `Country` and `Zip`. Name a single part (`"City"`) to grant only that part. `State` and `Country` are never masked: HIPAA Safe Harbor only removes places smaller than a state. Since 2026-12-07, a policy granting `Address` also shows ZIP codes raw.
+
 Masque reads the machine-wide file an administrator controls (`%ProgramData%\Masque\policy.json`) if it exists, else the user's own (`policy.json` in the Masque folder), else applies a locked policy: nothing raw, no writes. A file that can't be read stops Masque rather than being guessed at.
 
 ## Table configs

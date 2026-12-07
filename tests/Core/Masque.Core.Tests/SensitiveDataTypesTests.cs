@@ -10,14 +10,14 @@ public class SensitiveDataTypesTests
     public static TheoryData<SensitiveDataType> AddressParts =>
     [
         SensitiveDataType.StreetAddress, SensitiveDataType.AddressUnit, SensitiveDataType.City,
-        SensitiveDataType.County, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.County, SensitiveDataType.State, SensitiveDataType.Country, SensitiveDataType.Zip,
     ];
 
     /// <summary>Types that belong to no group. A new type must be added here or to a group on purpose.</summary>
     private static readonly SensitiveDataType[] StandaloneTypes =
     [
         SensitiveDataType.Safe, SensitiveDataType.Name, SensitiveDataType.Ssn, SensitiveDataType.DateOfBirth,
-        SensitiveDataType.Date, SensitiveDataType.Address, SensitiveDataType.Zip, SensitiveDataType.Email,
+        SensitiveDataType.Date, SensitiveDataType.Address, SensitiveDataType.Email,
         SensitiveDataType.Phone, SensitiveDataType.Identifier, SensitiveDataType.Money, SensitiveDataType.Code,
         SensitiveDataType.FreeText,
     ];
@@ -28,16 +28,6 @@ public class SensitiveDataTypesTests
     public void GroupOf_AddressPart_IsAddress(SensitiveDataType part)
     {
         part.GroupOf().ShouldBe(SensitiveDataType.Address);
-    }
-
-    /// <summary>
-    /// ZIP stays out of the Address group: existing policies that grant Address never showed ZIP codes raw, and
-    /// grouping must not widen them.
-    /// </summary>
-    [Fact]
-    public void GroupOf_Zip_StaysZip()
-    {
-        SensitiveDataType.Zip.GroupOf().ShouldBe(SensitiveDataType.Zip);
     }
 
     /// <summary>Every type is either standalone or in a group, so a new type can't slip past the grouping decision.</summary>
