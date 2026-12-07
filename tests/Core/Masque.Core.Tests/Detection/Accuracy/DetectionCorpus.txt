@@ -1,0 +1,154 @@
+# Labeled columns for measuring detection accuracy. Synthetic values only: no real person's data, ever.
+# Format: ExpectedType | Header | value; value; value
+# ExpectedType is what a careful person would choose. Rows marked "hard" are ones Masque is expected to miss today;
+# they stay so the report shows the gap. Add a row whenever a real file is misclassified (with made-up values).
+
+# Names
+Name | FirstName | Pat; Lee; Sam; Jordan; Taylor; Morgan
+Name | LAST_NAME | Smith; Nguyen; Garcia; Okafor; Kowalski
+Name | PT_LNAME | Smith; Nguyen; Garcia; Okafor
+Name | Pat Last Nm | Smith; Nguyen; Garcia
+Name | EE Name | Smith, Pat; Nguyen, Lee; Garcia, Sam
+Name | Full Name | Pat Smith; Lee Nguyen; Sam Garcia
+Name | Emp First | Pat; Lee; Sam; Jordan
+Name | Maiden Nm | Smith; Garcia; Okafor
+# hard: header words that imply a person but aren't "name"
+Name | Guarantor | Pat Smith; Lee Nguyen; Sam Garcia
+Name | Beneficiary | Pat Smith; Lee Nguyen
+Name | Emergency Contact | Pat Smith; Lee Nguyen; Sam Garcia
+Name | Spouse | Pat Smith; Lee Nguyen
+Name | Provider | Dr. Pat Smith; Dr. Lee Nguyen
+Name | Physician | Pat Smith MD; Lee Nguyen DO
+Name | Supervisor | Pat Smith; Lee Nguyen; Pat Smith
+Name | MI | A; B; J; K; M
+# hard: no header hint, values only
+Name | Col5 | Pat Smith; Lee Nguyen; Sam Garcia; Jordan Lee
+# hard: names under a code header (repeated, so they look like codes)
+Name | Type | Pat; Lee; Pat; Sam; Lee
+
+# Social Security numbers
+Ssn | SSN | 123-45-6789; 234-56-7890; 345-67-8901
+Ssn | EE_SSN | 123456789; 234567890; 345678901
+Ssn | Social | 123-45-6789; 234-56-7890
+Ssn | TaxId | 123-45-6789; 234-56-7890
+Ssn | Col9 | 123-45-6789; 234-56-7890; 345-67-8901
+
+# Dates of birth
+DateOfBirth | DOB | 01/02/1980; 11/30/1975; 06/15/1990
+DateOfBirth | BirthDate | 1980-01-02; 1975-11-30
+DateOfBirth | mbr_dob | 19800102; 19751130
+DateOfBirth | Date of Birth | Jan 2, 1980; Nov 30, 1975
+DateOfBirth | BDay | 01/02/1980; 11/30/1975
+
+# Other dates tied to a person
+Date | HireDate | 2020-03-01; 2019-07-15; 2021-01-04
+Date | Admit Dt | 03/01/2024; 03/05/2024
+Date | DischargeDate | 2024-03-04; 2024-03-09
+Date | Service Date | 03/01/2024; 03/02/2024
+Date | TermDt | 2023-12-31; 2024-01-15
+Date | LastVisit | 2024-02-01; 2024-02-15
+Date | DOS | 03/01/2024; 03/02/2024
+Date | Death Date | 2024-01-01; 2023-06-30
+Date | Col11 | 2024-03-01; 2024-03-05; 2024-04-10
+
+# Address parts
+StreetAddress | Address1 | 123 Main St; 9 Elm Ave; 4500 W Park Blvd
+StreetAddress | ADDR_LINE_1 | 123 Main St; 9 Elm Ave
+StreetAddress | Street Address | 123 Main St; 9 Elm Ave
+StreetAddress | Home Address | 123 Main St; 9 Elm Ave; 77 Oak Dr
+StreetAddress | Col2 | 123 Main St; 9 Elm Ave; 4500 W Park Blvd
+StreetAddress | Location | 123 Main St; 9 Elm Ave
+StreetAddress | Mailing Addr | PO Box 123; PO Box 456
+Address | Address | 123 Main St, Dallas, TX 75201; 9 Elm Ave, Austin, TX 73301
+AddressUnit | Address2 | Apt 4B; Ste 200; Unit 7
+AddressUnit | ADDR_LINE_2 | Apt 4B; Ste 200
+AddressUnit | Apt/Suite | 4B; 200; 7
+AddressUnit | Col3 | Apt 4B; Ste 200; #12
+City | City | Dallas; Austin; Tulsa; Dallas
+City | CITY_NM | Dallas; Austin
+City | Res City | Dallas; Austin
+# hard: city names with no header hint (needs a place list)
+City | Col8 | Dallas; Austin; Tulsa; Plano
+City | Site | Dallas; Austin; Dallas
+County | County | Dallas; Travis; Tulsa
+County | CNTY | Dallas; Travis
+State | State | TX; OK; CA; TX
+State | ST | TX; OK; CA
+State | State Cd | TX; OK; TX
+State | Res State | Texas; Oklahoma; Texas
+State | Col6 | TX; OK; NM; TX
+Country | Country | United States; Canada; Mexico
+Country | CountryCode | US; CA; MX; US
+Country | Citizenship | US; CA; US
+Zip | Zip | 75201; 73301; 10001
+Zip | ZIP_CD | 75201-1234; 73301-0001
+Zip | Postal Code | 75201; 73301
+Zip | Col7 | 75201-1234; 73301-0001; 10001-0001
+
+# Email
+Email | Email | pat@example.com; lee@example.org
+Email | E-Mail Addr | pat@example.com; lee@example.org
+Email | WorkEmail | pat@example.com; sam@example.net
+Email | Col12 | pat@example.com; lee@example.org
+
+# Phone and fax
+Phone | Phone | 214-555-0101; 972-555-0199
+Phone | Home Ph | (214) 555-0101; (972) 555-0199
+Phone | CellNo | 2145550101; 9725550199
+Phone | Fax | 214-555-0101; 972-555-0188
+Phone | Mobile | +1 214 555 0101; +1 972 555 0199
+Phone | Col13 | (214) 555-0101; (972) 555-0199
+
+# Identifiers (record, account, license, device numbers)
+Identifier | EmployeeID | 1001; 1002; 1003
+Identifier | MRN | A123456; B234567
+Identifier | Member ID | XYZ123456789; XYZ987654321
+Identifier | Acct No | 000123456; 000234567
+Identifier | Policy Number | POL-123456; POL-234567
+Identifier | Claim # | CLM00012345; CLM00023456
+Identifier | NPI | 1234567893; 1245319599
+Identifier | License | D1234567; D2345678
+Identifier | VIN | 1HGCM82633A004352; 1FTFW1ET5DFC10312
+Identifier | Serial | SN-0042-AX; SN-0043-AX
+Identifier | Badge | 4521; 4522; 4523
+Identifier | Patient_Key | 88213; 88214
+Identifier | Created By | psmith; lnguyen; psmith
+Identifier | IP Address | 192.168.1.10; 10.0.0.5
+Identifier | Website | https://example.com/pat; https://example.org/lee
+Identifier | Card | 4111 1111 1111 1111; 5500 0000 0000 0004
+
+# Money, hours and rates (pass through)
+Money | GrossPay | 1,234.56; 980.00; 2,100.00
+Money | Net Amt | 1,000.00; 850.25
+Money | Rate | 25.50; 30.00; 25.50
+Money | Hours | 40; 38.5; 40
+Money | Copay | $20.00; $35.00
+Money | Balance | -15.00; 0.00; 120.50
+
+# Codes (pass through)
+Code | Status | Active; Inactive; Active; Terminated; Active
+Code | PayFrequency | BW; W; BW; SM; BW
+Code | Gender | F; M; F; M; X
+Code | Sex | Female; Male; Female; Male
+Code | EmpType | FT; PT; FT; FT
+Code | Plan Code | PPO; HMO; PPO; HDHP; PPO
+Code | Dx Code | E11.9; I10; E11.9; J45.909
+Code | Claim Status | Paid; Denied; Paid; Pending
+Code | Flag | Y; N; Y; Y
+Code | Marital Status | Married; Single; Married
+Code | State | Open; Closed; Open
+# hard: non-identifying categories with no code header word
+Code | Dept | HR; IT; HR; Sales; IT
+Code | Race | White; Black; Asian; White
+Code | Language | English; Spanish; English
+Code | Col14 | A; B; A; C; A
+
+# Free text
+FreeText | Notes | called on Tuesday; left a message about the surgery
+FreeText | Comments | reports pain in left knee; follow up in two weeks
+FreeText | Memo | Reimbursement for travel; to approve
+FreeText | Description | Annual physical; Flu shot
+
+# Not sensitive under Safe Harbor, with no pass-through type yet (year alone; ages 89 and under)
+Safe | Year | 2024; 2023; 2024
+Safe | Age | 34; 57; 34; 22
