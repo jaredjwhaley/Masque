@@ -12,9 +12,10 @@ public sealed class ColumnClassifier
     private static readonly SensitiveDataType[] SensitivityOrder =
     [
         SensitiveDataType.Ssn, SensitiveDataType.DateOfBirth, SensitiveDataType.Name, SensitiveDataType.Email,
-        SensitiveDataType.Phone, SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.Date,
-        SensitiveDataType.Zip, SensitiveDataType.FreeText, SensitiveDataType.Code, SensitiveDataType.Money,
-        SensitiveDataType.Safe,
+        SensitiveDataType.Phone, SensitiveDataType.StreetAddress, SensitiveDataType.AddressUnit, SensitiveDataType.City,
+        SensitiveDataType.County, SensitiveDataType.Zip, SensitiveDataType.Address, SensitiveDataType.Identifier,
+        SensitiveDataType.Date, SensitiveDataType.FreeText, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
 
     private readonly IReadOnlyList<ISensitiveDataDetector> _detectors;
@@ -39,8 +40,9 @@ public sealed class ColumnClassifier
     public static IReadOnlyList<ISensitiveDataDetector> DefaultDetectors() =>
     [
         new SsnDetector(), new DateOfBirthDetector(), new NameDetector(), new EmailDetector(), new PhoneDetector(),
-        new ZipDetector(), new AddressDetector(), new IdentifierDetector(), new DateDetector(), new MoneyDetector(),
-        new CodeDetector(),
+        new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
+        new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
+        new DateDetector(), new MoneyDetector(), new CodeDetector(),
     ];
 
     /// <summary>Classifies one column.</summary>
@@ -76,11 +78,11 @@ public sealed class ColumnClassifier
             return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text");
         }
 
-        var winningVote = candidateVotes.OrderBy(v => Rank(v.Category)).First();
+        var winningVote = WithoutGroupsThatHaveAPart(candidateVotes).OrderBy(v => Rank(v.Category)).First();
         return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason);
     }
 
-    /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money or Code.</summary>
+    /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money, Code, State or Country.</summary>
     /// <param name="header">The column header.</param>
     /// <param name="samples">A sample of the column's values.</param>
     /// <returns><see langword="true"/> when the column must be masked by default, including when nothing is known.</returns>
@@ -99,6 +101,22 @@ public sealed class ColumnClassifier
         {
             votes.Add(vote);
         }
+    }
+
+    /// <summary>
+    /// Drops a group's vote when a part of that group also voted: a part names the column more precisely than the
+    /// group's general word, so "AddressCity" is a City column, not a whole Address. Parts of a group never compete
+    /// by sensitivity with the group itself.
+    /// </summary>
+    private static IEnumerable<ColumnVote> WithoutGroupsThatHaveAPart(IReadOnlyList<ColumnVote> votes)
+    {
+        // The groups that have at least one of their parts among the votes, e.g. {Address} when City voted.
+        var groupsWithAPartVoting = votes
+            .Where(vote => vote.Category.GroupOf() != vote.Category)
+            .Select(vote => vote.Category.GroupOf())
+            .ToHashSet();
+
+        return votes.Where(vote => !groupsWithAPartVoting.Contains(vote.Category));
     }
 
     private static int Rank(SensitiveDataType type)

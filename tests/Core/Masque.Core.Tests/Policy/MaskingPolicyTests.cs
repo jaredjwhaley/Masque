@@ -91,6 +91,54 @@ public class MaskingPolicyTests
         grant.Shows(SensitiveDataType.Ssn).ShouldBeFalse();
     }
 
+    /// <summary>Granting Address shows every address part, since people grant addresses as a whole.</summary>
+    [Fact]
+    public void Shows_AddressGranted_ShowsItsParts()
+    {
+        var grant = new AccessGrant([SensitiveDataType.Address], canWrite: false);
+
+        grant.Shows(SensitiveDataType.StreetAddress).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.AddressUnit).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.City).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.County).ShouldBeTrue();
+    }
+
+    /// <summary>Granting Address does not widen to ZIP codes, which were never part of an Address grant.</summary>
+    [Fact]
+    public void Shows_AddressGranted_DoesNotShowZip()
+    {
+        new AccessGrant([SensitiveDataType.Address], canWrite: false).Shows(SensitiveDataType.Zip).ShouldBeFalse();
+    }
+
+    /// <summary>Granting one part shows only that part, not the rest of the address.</summary>
+    [Fact]
+    public void Shows_PartGranted_DoesNotShowOtherParts()
+    {
+        var grant = new AccessGrant([SensitiveDataType.City], canWrite: false);
+
+        grant.Shows(SensitiveDataType.City).ShouldBeTrue();
+        grant.Shows(SensitiveDataType.StreetAddress).ShouldBeFalse();
+        grant.Shows(SensitiveDataType.Address).ShouldBeFalse();
+    }
+
+    /// <summary>A request for one part of a granted Address narrows the grant to that part.</summary>
+    [Fact]
+    public void Narrow_PartOfGrantedGroup_KeepsThePart()
+    {
+        var grant = new AccessGrant([SensitiveDataType.Address], canWrite: false);
+
+        grant.Narrow([SensitiveDataType.City]).RawTypes.ShouldBe([SensitiveDataType.City]);
+    }
+
+    /// <summary>A request for Address on a grant of one part keeps only that part: a request never widens.</summary>
+    [Fact]
+    public void Narrow_GroupRequestedOnPartGrant_KeepsOnlyThePart()
+    {
+        var grant = new AccessGrant([SensitiveDataType.City], canWrite: false);
+
+        grant.Narrow([SensitiveDataType.Address]).RawTypes.ShouldBe([SensitiveDataType.City]);
+    }
+
     /// <summary>A fixed identity is what an app or the MCP server uses when it acts as one named caller.</summary>
     [Fact]
     public void FixedCallerIdentityProvider_ReturnsItsIdentity()

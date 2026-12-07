@@ -78,6 +78,8 @@ public class TokenizerTests
     [InlineData(SensitiveDataType.Safe, "Active")]
     [InlineData(SensitiveDataType.Money, "1,234.56")]
     [InlineData(SensitiveDataType.Code, "BW")]
+    [InlineData(SensitiveDataType.State, "TX")]
+    [InlineData(SensitiveDataType.Country, "Canada")]
     public void Tokenize_PassThroughCategory_ReturnsInputUnchanged(SensitiveDataType category, string value)
     {
         CreateDefault().Tokenize(category, value).ShouldBe(value);

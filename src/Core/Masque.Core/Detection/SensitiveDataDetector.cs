@@ -98,18 +98,38 @@ public abstract class SensitiveDataDetector : ISensitiveDataDetector
     /// <returns>The vote, or <see langword="null"/>.</returns>
     protected ColumnVote? VoteIfShared(IReadOnlyList<string> values, Regex pattern, string description, VoteStrength strength)
     {
-        ArgumentNullException.ThrowIfNull(values);
         ArgumentNullException.ThrowIfNull(pattern);
+        return VoteIfShared(values, pattern.IsMatch, description, strength);
+    }
 
-        if (values.Count == 0)
-        {
-            return null;
-        }
+    /// <summary>Returns a vote when at least <see cref="MatchThreshold"/> of the values pass the test.</summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass, such as membership in a list of known values.</param>
+    /// <param name="description">Plural description for the reason.</param>
+    /// <param name="strength">The vote's strength.</param>
+    /// <returns>The vote, or <see langword="null"/>.</returns>
+    protected ColumnVote? VoteIfShared(IReadOnlyList<string> values, Func<string, bool> isMatch, string description, VoteStrength strength)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
 
-        var matchFraction = (double)values.Count(pattern.IsMatch) / values.Count;
-        return matchFraction >= MatchThreshold
+        return SharedByEnough(values, isMatch, out var matchFraction)
             ? new ColumnVote(Type, strength, string.Create(CultureInfo.InvariantCulture, $"{matchFraction:P0} of sampled values look like {description}"))
             : null;
+    }
+
+    /// <summary>Whether at least <see cref="MatchThreshold"/> of the values pass the test.</summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass.</param>
+    /// <param name="matchFraction">The share of values that passed, from 0 to 1.</param>
+    /// <returns><see langword="true"/> when enough values pass; never for an empty list.</returns>
+    protected static bool SharedByEnough(IReadOnlyList<string> values, Func<string, bool> isMatch, out double matchFraction)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
+
+        matchFraction = values.Count == 0 ? 0 : (double)values.Count(isMatch) / values.Count;
+        return values.Count > 0 && matchFraction >= MatchThreshold;
     }
 
     /// <summary>Long keywords match inside the header; short ones must be a whole word.</summary>

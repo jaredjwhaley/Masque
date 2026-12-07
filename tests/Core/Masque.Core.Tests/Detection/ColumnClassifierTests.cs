@@ -63,6 +63,65 @@ public class ColumnClassifierTests
         Classify("Field_12", "1001", "1002").Category.ShouldBe(SensitiveDataType.Identifier);
     }
 
+    /// <summary>A state header over real state names and abbreviations is a State column, which passes through.</summary>
+    [Fact]
+    public void Classify_StateHeaderWithStates_IsState()
+    {
+        Classify("State", "TX", "CA", "New York").Category.ShouldBe(SensitiveDataType.State);
+    }
+
+    /// <summary>A "state" that holds workflow states (Open, Closed) is a status code, not a place.</summary>
+    [Fact]
+    public void Classify_StateHeaderWithStatusValues_IsCode()
+    {
+        Classify("State", "Open", "Closed", "Open").Category.ShouldBe(SensitiveDataType.Code);
+    }
+
+    /// <summary>With no header hint, a column of state abbreviations is still recognised as State.</summary>
+    [Fact]
+    public void Classify_StateValuesWithoutHeader_IsState()
+    {
+        Classify("Col4", "TX", "OK", "NM", "TX").Category.ShouldBe(SensitiveDataType.State);
+    }
+
+    /// <summary>A country header over country names and codes is a Country column, which passes through.</summary>
+    [Fact]
+    public void Classify_CountryHeaderWithCountries_IsCountry()
+    {
+        Classify("Country", "United States", "Canada", "MX").Category.ShouldBe(SensitiveDataType.Country);
+    }
+
+    /// <summary>A country header over values that aren't countries must not pass them through raw (fail closed).</summary>
+    [Fact]
+    public void Classify_CountryHeaderWithOtherValues_IsMasked()
+    {
+        Classify("Country", "Pat Smith", "Lee Kim").Category.IsSensitive().ShouldBeTrue();
+    }
+
+    /// <summary>A specific part beats the general Address word in the same header.</summary>
+    [Theory]
+    [InlineData("AddressCity", "Dallas", SensitiveDataType.City)]
+    [InlineData("AddressState", "TX", SensitiveDataType.State)]
+    [InlineData("AddressZip", "75201", SensitiveDataType.Zip)]
+    public void Classify_AddressPartHeader_UsesThePart(string header, string sample, SensitiveDataType expected)
+    {
+        Classify(header, sample).Category.ShouldBe(expected);
+    }
+
+    /// <summary>With no header hint, unit values (USPS secondary unit designators) are recognised as AddressUnit.</summary>
+    [Fact]
+    public void Classify_UnitValuesWithoutHeader_IsAddressUnit()
+    {
+        Classify("Col3", "Apt 4B", "Ste 200", "#12", "Unit 7").Category.ShouldBe(SensitiveDataType.AddressUnit);
+    }
+
+    /// <summary>With no header hint, house-number-and-street values are recognised as StreetAddress.</summary>
+    [Fact]
+    public void Classify_StreetValuesWithoutHeader_IsStreetAddress()
+    {
+        Classify("Col2", "123 Main St", "9 Elm Avenue", "4500 W Park Blvd.").Category.ShouldBe(SensitiveDataType.StreetAddress);
+    }
+
     /// <summary>The yes/no question: sensitive types say yes, pass-through types say no, unknown fails closed to yes.</summary>
     [Theory]
     [InlineData("SSN", "123-45-6789", true)]
@@ -85,12 +144,13 @@ public class ColumnClassifierTests
         _classifier.LooksLikeSensitiveValue(value).ShouldBe(expected);
     }
 
-    /// <summary>Only Safe, Money and Code are not sensitive.</summary>
+    /// <summary>Only Safe, Money, Code, State and Country are not sensitive.</summary>
     [Fact]
     public void IsSensitive_OnlyPassThroughTypesAreNot()
     {
-        Enum.GetValues<SensitiveDataType>().Where(t => !t.IsSensitive())
-            .ShouldBe([SensitiveDataType.Safe, SensitiveDataType.Money, SensitiveDataType.Code], ignoreOrder: true);
+        Enum.GetValues<SensitiveDataType>().Where(t => !t.IsSensitive()).ShouldBe(
+            [SensitiveDataType.Safe, SensitiveDataType.Money, SensitiveDataType.Code, SensitiveDataType.State, SensitiveDataType.Country],
+            ignoreOrder: true);
     }
 
     [Fact]

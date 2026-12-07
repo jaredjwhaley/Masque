@@ -2,8 +2,13 @@ namespace Masque.Core;
 
 /// <summary>
 /// The kinds of data Masque recognises. A column's type picks the rule that de-identifies its values, and policies
-/// name types to say what a caller may see raw.
+/// name types to say what a caller may see raw. Some types belong to a group (see
+/// <see cref="SensitiveDataTypes.GroupOf"/>), so a policy can grant the whole group by its name.
 /// </summary>
+/// <remarks>
+/// Configs, policies and the vault store these by name, never by number, so new members can go anywhere in the list.
+/// Never rename a member: saved configs, policies and vault rows would stop matching it.
+/// </remarks>
 public enum SensitiveDataType
 {
     /// <summary>Not sensitive; passed through unchanged. Only assigned when a person or saved config says so.</summary>
@@ -21,10 +26,37 @@ public enum SensitiveDataType
     /// <summary>Any other date tied to a person (hire, admission, service).</summary>
     Date,
 
-    /// <summary>Street address or any address part smaller than a state.</summary>
+    /// <summary>
+    /// A whole address in one column, or an address part Masque can't tell apart. Also the name of the address group:
+    /// granting <c>Address</c> in a policy grants every part below.
+    /// </summary>
     Address,
 
-    /// <summary>US ZIP code.</summary>
+    /// <summary>House number and street (address line 1). Part of the <see cref="Address"/> group.</summary>
+    StreetAddress,
+
+    /// <summary>Apartment, suite or other unit (address line 2). Part of the <see cref="Address"/> group.</summary>
+    AddressUnit,
+
+    /// <summary>City or town. Part of the <see cref="Address"/> group.</summary>
+    City,
+
+    /// <summary>County, parish or borough. Part of the <see cref="Address"/> group.</summary>
+    County,
+
+    /// <summary>
+    /// US state or territory. Part of the <see cref="Address"/> group, but passed through: HIPAA Safe Harbor only
+    /// requires removing geographic units smaller than a state.
+    /// </summary>
+    State,
+
+    /// <summary>Country. Part of the <see cref="Address"/> group, and passed through for the same reason as <see cref="State"/>.</summary>
+    Country,
+
+    /// <summary>
+    /// US ZIP code. Deliberately not in the <see cref="Address"/> group: it has its own Safe Harbor rule (keep three
+    /// digits), and policies that granted Address before the parts existed never showed ZIP codes raw.
+    /// </summary>
     Zip,
 
     /// <summary>Email address.</summary>
@@ -51,11 +83,38 @@ public static class SensitiveDataTypes
 {
     /// <summary>
     /// Whether values of this type identify or describe a person and so are masked unless a policy allows them raw.
-    /// Only <see cref="SensitiveDataType.Safe"/>, <see cref="SensitiveDataType.Money"/> and
-    /// <see cref="SensitiveDataType.Code"/> are not.
+    /// Only <see cref="SensitiveDataType.Safe"/>, <see cref="SensitiveDataType.Money"/>,
+    /// <see cref="SensitiveDataType.Code"/>, <see cref="SensitiveDataType.State"/> and
+    /// <see cref="SensitiveDataType.Country"/> are not.
     /// </summary>
     /// <param name="type">The type to check.</param>
     /// <returns><see langword="true"/> for every type that is masked by default.</returns>
     public static bool IsSensitive(this SensitiveDataType type) =>
-        type is not (SensitiveDataType.Safe or SensitiveDataType.Money or SensitiveDataType.Code);
+        type is not (SensitiveDataType.Safe or SensitiveDataType.Money or SensitiveDataType.Code
+            or SensitiveDataType.State or SensitiveDataType.Country);
+
+    /// <summary>
+    /// The group a type belongs to, or the type itself when it stands alone. Groups exist for policies: people grant
+    /// "Address", while columns are classified and tokenized by their part.
+    /// </summary>
+    /// <param name="type">The type to look up.</param>
+    /// <returns><see cref="SensitiveDataType.Address"/> for an address part; otherwise <paramref name="type"/>.</returns>
+    public static SensitiveDataType GroupOf(this SensitiveDataType type) => type switch
+    {
+        SensitiveDataType.StreetAddress or SensitiveDataType.AddressUnit or SensitiveDataType.City
+            or SensitiveDataType.County or SensitiveDataType.State or SensitiveDataType.Country => SensitiveDataType.Address,
+        _ => type,
+    };
+
+    /// <summary>
+    /// Whether a set of types covers this one: it names the type itself, or the group the type belongs to.
+    /// </summary>
+    /// <param name="types">The types granted or requested.</param>
+    /// <param name="type">The type to check.</param>
+    /// <returns><see langword="true"/> when <paramref name="types"/> includes the type or its group.</returns>
+    public static bool Covers(this IReadOnlySet<SensitiveDataType> types, SensitiveDataType type)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        return types.Contains(type) || types.Contains(type.GroupOf());
+    }
 }
