@@ -143,7 +143,7 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
         return type switch
         {
             SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([text]),
-            SensitiveDataType.Code => !CodeDetector.LooksLikeCode([text]),
+            SensitiveDataType.Code => !CodeDetector.IsCodeValue(text),
             _ => false,
         };
     }

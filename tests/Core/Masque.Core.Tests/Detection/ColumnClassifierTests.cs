@@ -63,6 +63,49 @@ public class ColumnClassifierTests
         Classify("Field_12", "1001", "1002").Category.ShouldBe(SensitiveDataType.Identifier);
     }
 
+    /// <summary>
+    /// Code columns pass through raw, so a code header over values that look like addresses, unit numbers or names must
+    /// fail closed. Before this fix any short, low-variety sample passed as codes.
+    /// </summary>
+    [Theory]
+    [InlineData("Status", new[] { "123 Main St", "9 Elm Ave", "123 Main St" })]
+    [InlineData("Type", new[] { "Apt 4B", "Ste 200", "Apt 4B" })]
+    [InlineData("Status", new[] { "Pat Smith", "Lee Kim" })]
+    [InlineData("Category", new[] { "Pat", "Lee", "Sam" })]
+    [InlineData("Status", new[] { "Active" })]
+    public void Classify_CodeHeaderWithValuesThatDoNotRepeatOrLookLikePlaces_IsMasked(string header, string[] samples)
+    {
+        Classify(header, samples).Category.IsSensitive().ShouldBeTrue();
+    }
+
+    /// <summary>One- and two-character codes are too short to identify anyone, so they pass without repeating.</summary>
+    [Fact]
+    public void Classify_CodeHeaderWithVeryShortCodes_IsCode()
+    {
+        Classify("Status", "A", "T").Category.ShouldBe(SensitiveDataType.Code);
+    }
+
+    /// <summary>Real codes repeat across rows, so a short sample of repeating statuses still passes through.</summary>
+    [Fact]
+    public void Classify_CodeHeaderWithRepeatingCodes_IsCode()
+    {
+        Classify("Status", "Active", "Inactive", "Active", "Pending Review", "Pending Review").Category.ShouldBe(SensitiveDataType.Code);
+    }
+
+    /// <summary>A single value is checked by shape only: short, no email text, no digits mixed with spaces.</summary>
+    [Theory]
+    [InlineData("BW", true)]
+    [InlineData("Full-time", true)]
+    [InlineData("W2", true)]
+    [InlineData("123 Main St", false)]
+    [InlineData("Apt 4B", false)]
+    [InlineData("pat@example.com", false)]
+    [InlineData("This value is far too long to be a code", false)]
+    public void IsCodeValue_ChecksOneValuesShape(string value, bool expected)
+    {
+        CodeDetector.IsCodeValue(value).ShouldBe(expected);
+    }
+
     /// <summary>A state header over real state names and abbreviations is a State column, which passes through.</summary>
     [Fact]
     public void Classify_StateHeaderWithStates_IsState()

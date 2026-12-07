@@ -1,8 +1,9 @@
 namespace Masque.Core.Detection;
 
 /// <summary>
-/// Recognises non-identifying codes (status, type, frequency) by header words. Codes pass through unmasked, so a
-/// code vote only counts for short values with few distinct entries: long or varied text cannot pose as a code.
+/// Recognises non-identifying codes (status, type, frequency) by header words. Codes pass through unmasked, so a code
+/// vote only counts when the values back it up: each one shaped like a code, and the sample repeating itself the way
+/// a short list of codes does. Anything else fails closed.
 /// </summary>
 public sealed class CodeDetector() : SensitiveDataDetector(
     SensitiveDataType.Code,
@@ -10,13 +11,16 @@ public sealed class CodeDetector() : SensitiveDataDetector(
 {
     private const int MaxCodeLength = 20;
     private const int MinDistinctCodesAllowed = 10;
+    private const int MaxUnrepeatedCodeLength = 2;
 
     /// <inheritdoc />
     public override bool ValuesAllow(IReadOnlyList<string> values) => LooksLikeCode(values);
 
     /// <summary>
-    /// True when every non-blank value is a short code with no email-like text, and there are few distinct values,
-    /// as in a status or frequency column.
+    /// True when a column's values can safely pass through as codes: every non-blank value passes
+    /// <see cref="IsCodeValue"/>, at least one value repeats (unless every value is one or two characters), and there
+    /// are few distinct values. Codes come from a short list, so they repeat; names and addresses mostly don't. A
+    /// sample of longer values with no repeats, including a single row, fails closed and is masked.
     /// </summary>
     /// <param name="values">Sample values; blanks are ignored.</param>
     /// <returns>Whether the values can safely pass through as codes.</returns>
@@ -25,12 +29,35 @@ public sealed class CodeDetector() : SensitiveDataDetector(
         ArgumentNullException.ThrowIfNull(values);
 
         var nonBlank = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim()).ToList();
-        if (nonBlank.Count == 0 || nonBlank.Any(v => v.Length > MaxCodeLength || v.Contains('@')))
+        if (nonBlank.Count == 0 || !nonBlank.All(IsCodeValue))
         {
             return false;
         }
 
         var distinct = nonBlank.Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        return distinct <= Math.Max(MinDistinctCodesAllowed, nonBlank.Count / 5);
+        var someValueRepeats = distinct < nonBlank.Count;
+
+        // One- and two-character values (A, T, FT, BW) are too short to identify anyone, so they don't need to repeat;
+        // that keeps tiny samples of real codes readable. Anything longer must repeat to prove it comes from a list.
+        var allVeryShort = nonBlank.All(value => value.Length <= MaxUnrepeatedCodeLength);
+        return (someValueRepeats || allVeryShort) && distinct <= Math.Max(MinDistinctCodesAllowed, nonBlank.Count / 5);
+    }
+
+    /// <summary>
+    /// True when one value is shaped like a code: at most 20 characters, no email text, and no digits mixed with
+    /// spaces (as in "123 Main St" or "Apt 4B"). Used on its own to re-check single values in a Code column.
+    /// </summary>
+    /// <param name="value">The value to check.</param>
+    /// <returns>Whether the value may pass through as a code.</returns>
+    public static bool IsCodeValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        var mixesDigitsAndSpaces = trimmed.Any(char.IsDigit) && trimmed.Any(char.IsWhiteSpace);
+        return trimmed.Length <= MaxCodeLength && !trimmed.Contains('@') && !mixesDigitsAndSpaces;
     }
 }
