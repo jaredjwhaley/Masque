@@ -65,8 +65,38 @@ public enum SensitiveDataType
     /// <summary>Phone or fax number.</summary>
     Phone,
 
-    /// <summary>Record, account, member or employee identifier.</summary>
+    /// <summary>Record, account, member, employee, license, serial or user identifier.</summary>
     Identifier,
+
+    /// <summary>Payment card number (recognised by the Luhn check digit). Account numbers under HIPAA; PCI data.</summary>
+    CreditCard,
+
+    /// <summary>IP address (v4 or v6). A Safe Harbor identifier.</summary>
+    IpAddress,
+
+    /// <summary>Web address (URL). A Safe Harbor identifier.</summary>
+    Url,
+
+    /// <summary>Vehicle identifier: VIN (recognised by its check digit) or license plate. A Safe Harbor identifier.</summary>
+    VehicleId,
+
+    /// <summary>
+    /// A person's age. Safe Harbor lets ages up to 89 stay and groups 90 and over as "90+", so unless a policy shows
+    /// ages raw they are reduced, not tokenized.
+    /// </summary>
+    Age,
+
+    /// <summary>
+    /// A year on its own (plan year, fiscal year). Not sensitive: Safe Harbor keeps years. A year of birth is a
+    /// <see cref="DateOfBirth"/> instead, since it can reveal an age over 89.
+    /// </summary>
+    Year,
+
+    /// <summary>
+    /// GDPR special category data (Art. 9): race or ethnic origin, religion, political opinion, union membership,
+    /// sexual orientation. Not a HIPAA identifier, but masked so Masque meets the stricter law.
+    /// </summary>
+    SpecialCategory,
 
     /// <summary>Monetary amount, hours or rate; passed through so calculations still reproduce.</summary>
     Money,
@@ -84,14 +114,14 @@ public static class SensitiveDataTypes
     /// <summary>
     /// Whether values of this type identify or describe a person and so are masked unless a policy allows them raw.
     /// Only <see cref="SensitiveDataType.Safe"/>, <see cref="SensitiveDataType.Money"/>,
-    /// <see cref="SensitiveDataType.Code"/>, <see cref="SensitiveDataType.State"/> and
-    /// <see cref="SensitiveDataType.Country"/> are not.
+    /// <see cref="SensitiveDataType.Code"/>, <see cref="SensitiveDataType.State"/>,
+    /// <see cref="SensitiveDataType.Country"/> and <see cref="SensitiveDataType.Year"/> are not.
     /// </summary>
     /// <param name="type">The type to check.</param>
     /// <returns><see langword="true"/> for every type that is masked by default.</returns>
     public static bool IsSensitive(this SensitiveDataType type) =>
         type is not (SensitiveDataType.Safe or SensitiveDataType.Money or SensitiveDataType.Code
-            or SensitiveDataType.State or SensitiveDataType.Country);
+            or SensitiveDataType.State or SensitiveDataType.Country or SensitiveDataType.Year);
 
     /// <summary>
     /// The group a type belongs to, or the type itself when it stands alone. Groups exist for policies: people grant

@@ -7,7 +7,11 @@ namespace Masque.Core.Detection;
 /// </summary>
 public sealed class CodeDetector() : SensitiveDataDetector(
     SensitiveDataType.Code,
-    headerKeywords: ["code", "status", "type", "frequency", "freq", "state", "gender", "sex", "flag", "category"])
+    headerKeywords:
+    [
+        "code", "status", "type", "frequency", "freq", "state", "gender", "sex", "flag", "category", "dept",
+        "department", "language", "lang",
+    ])
 {
     private const int MaxCodeLength = 20;
     private const int MinDistinctCodesAllowed = 10;
@@ -40,7 +44,16 @@ public sealed class CodeDetector() : SensitiveDataDetector(
         // One- and two-character values (A, T, FT, BW) are too short to identify anyone, so they don't need to repeat;
         // that keeps tiny samples of real codes readable. Anything longer must repeat to prove it comes from a list.
         var allVeryShort = nonBlank.All(value => value.Length <= MaxUnrepeatedCodeLength);
-        return (someValueRepeats || allVeryShort) && distinct <= Math.Max(MinDistinctCodesAllowed, nonBlank.Count / 5);
+        if (!(someValueRepeats || allVeryShort) || distinct > Math.Max(MinDistinctCodesAllowed, nonBlank.Count / 5))
+        {
+            return false;
+        }
+
+        // First names repeat like codes do ("Type: Pat, Lee, Pat"), so a list where half or more of the different
+        // values read as person names is refused: names must never pass through as codes.
+        var distinctValues = nonBlank.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var personNameCount = distinctValues.Count(PersonNames.IsPersonName);
+        return personNameCount * 2 < distinctValues.Count;
     }
 
     /// <summary>

@@ -80,9 +80,22 @@ public class TokenizerTests
     [InlineData(SensitiveDataType.Code, "BW")]
     [InlineData(SensitiveDataType.State, "TX")]
     [InlineData(SensitiveDataType.Country, "Canada")]
+    [InlineData(SensitiveDataType.Year, "2024")]
     public void Tokenize_PassThroughCategory_ReturnsInputUnchanged(SensitiveDataType category, string value)
     {
         CreateDefault().Tokenize(category, value).ShouldBe(value);
+    }
+
+    /// <summary>Safe Harbor: ages up to 89 may stay; 90 and over are grouped as "90+"; anything else is starred out.</summary>
+    [Theory]
+    [InlineData("34", "34")]
+    [InlineData("89", "89")]
+    [InlineData("90", "90+")]
+    [InlineData("104", "90+")]
+    [InlineData("thirty", "**")]
+    public void Tokenize_Age_KeepsUnder90AndGroupsTheRest(string value, string expected)
+    {
+        CreateDefault().Tokenize(SensitiveDataType.Age, value).ShouldBe(expected);
     }
 
     [Fact]

@@ -108,14 +108,14 @@ Identifier | Policy Number | POL-123456; POL-234567
 Identifier | Claim # | CLM00012345; CLM00023456
 Identifier | NPI | 1234567893; 1245319599
 Identifier | License | D1234567; D2345678
-Identifier | VIN | 1HGCM82633A004352; 1FTFW1ET5DFC10312
+VehicleId | VIN | 1HGCM82633A004352; 1FTFW1ET9DFC10312
 Identifier | Serial | SN-0042-AX; SN-0043-AX
 Identifier | Badge | 4521; 4522; 4523
 Identifier | Patient_Key | 88213; 88214
 Identifier | Created By | psmith; lnguyen; psmith
-Identifier | IP Address | 192.168.1.10; 10.0.0.5
-Identifier | Website | https://example.com/pat; https://example.org/lee
-Identifier | Card | 4111 1111 1111 1111; 5500 0000 0000 0004
+IpAddress | IP Address | 192.168.1.10; 10.0.0.5
+Url | Website | https://example.com/pat; https://example.org/lee
+CreditCard | Card | 4111 1111 1111 1111; 5500 0000 0000 0004
 
 # Money, hours and rates (pass through)
 Money | GrossPay | 1,234.56; 980.00; 2,100.00
@@ -139,7 +139,7 @@ Code | Marital Status | Married; Single; Married
 Code | State | Open; Closed; Open
 # hard: non-identifying categories with no code header word
 Code | Dept | HR; IT; HR; Sales; IT
-Code | Race | White; Black; Asian; White
+SpecialCategory | Race | White; Black; Asian; White
 Code | Language | English; Spanish; English
 Code | Col14 | A; B; A; C; A
 
@@ -150,5 +150,36 @@ FreeText | Memo | Reimbursement for travel; to approve
 FreeText | Description | Annual physical; Flu shot
 
 # Not sensitive under Safe Harbor, with no pass-through type yet (year alone; ages 89 and under)
-Safe | Year | 2024; 2023; 2024
-Safe | Age | 34; 57; 34; 22
+Year | Year | 2024; 2023; 2024
+Age | Age | 34; 57; 34; 22
+
+# Added 2026-12-07 with the six refinements (new types, Safe Harbor pass-throughs, places, role words)
+CreditCard | Payment Method Number | 4012-8888-8888-1881; 4111111111111111
+CreditCard | Col12 | 4111111111111111; 5500000000000004; 4012888888881881
+IpAddress | LastLoginFrom | 203.0.113.7; 198.51.100.22; 2001:db8::1
+Url | Profile | https://example.com/u/pat; www.example.org/lee
+VehicleId | Plate | ABC1234; XYZ9876
+VehicleId | Col7 | 1HGCM82633A004352; 1FTFW1ET9DFC10312
+Identifier | License # | D1234567; D7654321
+Identifier | Serial No | SN-0042; SN-0043
+Identifier | Username | psmith; lnguyen; sgarcia
+Identifier | CreatedBy | psmith; lnguyen; psmith
+Identifier | Device ID | A1B2C3; D4E5F6
+Age | Patient Age | 34; 91; 57
+Year | Svc Year | 2023; 2024; 2024
+Year | Birth Year | 1980; 1975; 1990
+Money | Copay | $25.00; $40.00; $25.00
+Money | Deductible | 500; 1000; 1500
+Code | Dept | ER; ICU; ER; OR
+Code | Language | EN; ES; EN; VI
+City | Col3 | Dallas; Houston; Austin; Dallas
+County | CNTY | Dallas; Travis; Harris
+DateOfBirth | BDay | 01/02/1980; 11/30/1975
+Name | Col9 | Pat Smith; Lee Nguyen; Sam Garcia
+Name | Attending Physician | Dr. Pat Smith; Dr. Lee Nguyen
+Name | Rate | Pat Smith; Lee Kim
+SpecialCategory | Ethnicity | Hispanic; Not Hispanic; Hispanic
+SpecialCategory | Religion | Catholic; Baptist; None
+Phone | ContactPhone | 214-555-0101; 972-555-0199
+Date | Visit Date | 2024-01-05; 2024-02-11
+Safe | Visit Count | 3; 5; 1

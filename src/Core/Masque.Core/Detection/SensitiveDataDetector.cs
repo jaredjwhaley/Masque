@@ -132,7 +132,43 @@ public abstract class SensitiveDataDetector : ISensitiveDataDetector
         return values.Count > 0 && matchFraction >= MatchThreshold;
     }
 
-    /// <summary>Long keywords match inside the header; short ones must be a whole word.</summary>
+    /// <summary>
+    /// Whether every value passes the test. Pass-through types (state, country, year) use this rather than
+    /// <see cref="MatchThreshold"/>: one stray value in a column shown raw would leak.
+    /// </summary>
+    /// <param name="values">Non-blank sample values.</param>
+    /// <param name="isMatch">The test each value must pass.</param>
+    /// <returns><see langword="true"/> when there are values and all pass.</returns>
+    protected static bool AllValuesMatch(IReadOnlyList<string> values, Func<string, bool> isMatch)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(isMatch);
+        return values.Count > 0 && values.All(isMatch);
+    }
+
+    /// <summary>Whether a header contains any of the keywords, by the same matching rules as the header keywords.</summary>
+    /// <param name="header">The column header.</param>
+    /// <param name="keywords">Lowercase keywords; five letters or more match inside words, shorter ones whole words only.</param>
+    /// <returns><see langword="true"/> when any keyword matches.</returns>
+    protected static bool HeaderContainsAny(string header, IReadOnlyList<string> keywords)
+    {
+        ArgumentNullException.ThrowIfNull(keywords);
+        if (string.IsNullOrWhiteSpace(header))
+        {
+            return false;
+        }
+
+        var normalized = HeaderText.Normalize(header);
+        var words = HeaderText.Words(header);
+        return keywords.Any(keyword => Matches(keyword, normalized, words));
+    }
+
+    /// <summary>
+    /// Long keywords match inside the header; short ones must be a whole word, or the whole header (so "BDay",
+    /// which splits into "b" and "day", still matches "bday").
+    /// </summary>
     private static bool Matches(string keyword, string normalized, IReadOnlyList<string> words) =>
-        keyword.Length >= SubstringKeywordLength ? normalized.Contains(keyword, StringComparison.Ordinal) : words.Contains(keyword);
+        keyword.Length >= SubstringKeywordLength
+            ? normalized.Contains(keyword, StringComparison.Ordinal)
+            : words.Contains(keyword) || normalized == keyword;
 }

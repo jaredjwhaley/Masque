@@ -4,8 +4,8 @@ using System.Globalization;
 namespace Masque.Core.Detection;
 
 /// <summary>
-/// Recognises country columns. Country passes through unmasked, so, as with <see cref="StateDetector"/>, the values
-/// must be known countries; anything else fails closed. Values alone give a weak vote.
+/// Recognises country columns. Country passes through unmasked, so, as with <see cref="StateDetector"/>, every value
+/// must be a known country; anything else fails closed. Values alone give a weak vote.
 /// </summary>
 public sealed class CountryDetector() : SensitiveDataDetector(
     SensitiveDataType.Country,
@@ -21,14 +21,16 @@ public sealed class CountryDetector() : SensitiveDataDetector(
 
     /// <inheritdoc />
     public override bool ValuesAllow(IReadOnlyList<string> values) =>
-        SharedByEnough(values, IsCountry, out _);
+        AllValuesMatch(values, IsCountry);
 
     /// <inheritdoc />
     public override ColumnVote? CheckValues(IReadOnlyList<string> values) =>
         VoteIfShared(values, IsCountry, "countries", VoteStrength.Weak);
 
     /// <summary>Whether a value is a country by English name or ISO 3166 two- or three-letter code.</summary>
-    private static bool IsCountry(string value) => CountryNames.Contains(value.Trim());
+    /// <param name="value">One value.</param>
+    /// <returns><see langword="true"/> for a known country.</returns>
+    public static bool IsCountry(string? value) => value is not null && CountryNames.Contains(value.Trim());
 
     /// <summary>
     /// Builds the country list from the operating system's region data (every country a specific culture belongs to),

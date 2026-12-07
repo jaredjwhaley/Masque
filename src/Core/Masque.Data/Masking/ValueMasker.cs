@@ -144,6 +144,9 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
         {
             SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([text]),
             SensitiveDataType.Code => !CodeDetector.IsCodeValue(text),
+            SensitiveDataType.State => !StateDetector.IsStateOrTerritory(text),
+            SensitiveDataType.Country => !CountryDetector.IsCountry(text),
+            SensitiveDataType.Year => !YearDetector.IsYear(text),
             _ => false,
         };
     }

@@ -55,6 +55,8 @@ public sealed class Tokenizer
         new PassThroughRule(SensitiveDataType.Code),
         new PassThroughRule(SensitiveDataType.State),
         new PassThroughRule(SensitiveDataType.Country),
+        new PassThroughRule(SensitiveDataType.Year),
+        new AgeRule(),
         new SsnRule(),
         new EmailRule(),
         new PhoneRule(),

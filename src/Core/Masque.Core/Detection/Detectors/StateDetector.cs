@@ -4,7 +4,7 @@ namespace Masque.Core.Detection;
 
 /// <summary>
 /// Recognises US state and territory columns. State passes through unmasked (HIPAA Safe Harbor only removes units
-/// smaller than a state), so the values must back the header up: a "State" column of workflow states (Open, Closed)
+/// smaller than a state), so the values must all back the header up: a "State" column of workflow states (Open, Closed)
 /// is left to <see cref="CodeDetector"/>, and anything else fails closed. Values alone give a weak vote.
 /// </summary>
 public sealed class StateDetector() : SensitiveDataDetector(
@@ -31,12 +31,14 @@ public sealed class StateDetector() : SensitiveDataDetector(
 
     /// <inheritdoc />
     public override bool ValuesAllow(IReadOnlyList<string> values) =>
-        SharedByEnough(values, IsStateOrTerritory, out _);
+        AllValuesMatch(values, IsStateOrTerritory);
 
     /// <inheritdoc />
     public override ColumnVote? CheckValues(IReadOnlyList<string> values) =>
         VoteIfShared(values, IsStateOrTerritory, "US states", VoteStrength.Weak);
 
     /// <summary>Whether a value is a US state, territory or military state, by name or abbreviation.</summary>
-    private static bool IsStateOrTerritory(string value) => StatesAndTerritories.Contains(value.Trim());
+    /// <param name="value">One value.</param>
+    /// <returns><see langword="true"/> for a state or territory.</returns>
+    public static bool IsStateOrTerritory(string? value) => value is not null && StatesAndTerritories.Contains(value.Trim());
 }

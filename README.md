@@ -122,7 +122,9 @@ Masque reads the machine-wide file an administrator controls (`%ProgramData%\Mas
 
 ## Table configs
 
-Each table shape (its set of column headers) gets a config file in the configs folder, listing every column's category and why. Masque proposes one the first time it sees a shape, from the headers and a sample of values; nothing is returned from that table until a person reviews it and sets `"reviewedByPerson": true` (or runs `masque --accept` for a CSV file). Anything the detectors can't place is masked as free text ("fail closed").
+Each table shape (its set of column headers) gets a config file in the configs folder, listing every column's category and why. Masque proposes one the first time it sees a shape, from the headers and a sample of values; nothing is returned from that table until a person reviews it and sets `"reviewedByPerson": true` (or runs `masque --accept` for a CSV file). Anything the detectors can't place is masked as free text ("fail closed"). A guess the detectors aren't sure of says so in its reason ("low confidence, please check: ..."), so the review starts with those columns.
+
+Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, years (`Year`), short codes, money, and ages up to 89 (`Age`; 90 and over become `90+`). Race, ethnicity, religion and similar GDPR special categories are masked (`SpecialCategory`). Card numbers (Luhn check), VINs (check digit), IP addresses and URLs are recognized by their values; person names and US cities by public-domain Census lists.
 
 ## Query tables through an assistant
 

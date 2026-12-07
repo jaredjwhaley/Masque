@@ -21,4 +21,25 @@ public sealed record ColumnVote(SensitiveDataType Category, VoteStrength Strengt
 /// <param name="Header">The column's header text.</param>
 /// <param name="Category">The category the column will be tokenized as.</param>
 /// <param name="Reason">Why this category was chosen; never quotes a value.</param>
-public sealed record ColumnPlan(int Index, string Header, SensitiveDataType Category, string Reason);
+/// <param name="Confidence">How sure the classifier is; anything below High should be checked by a person.</param>
+public sealed record ColumnPlan(
+    int Index, string Header, SensitiveDataType Category, string Reason, DetectionConfidence Confidence = DetectionConfidence.High)
+{
+    /// <summary>The reason as a reviewer of the config should see it: low and medium guesses ask to be checked.</summary>
+    public string ReviewReason => Confidence == DetectionConfidence.High
+        ? Reason
+        : $"{Confidence.ToString().ToLowerInvariant()} confidence, please check: {Reason}";
+}
+
+/// <summary>How sure the classifier is about a column's type.</summary>
+public enum DetectionConfidence
+{
+    /// <summary>Only weak evidence, or none (the free-text fallback). A person should check it.</summary>
+    Low,
+
+    /// <summary>Strong evidence for more than one type; the most sensitive won. Worth a look.</summary>
+    Medium,
+
+    /// <summary>The strong evidence agreed.</summary>
+    High,
+}

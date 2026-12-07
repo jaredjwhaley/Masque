@@ -11,10 +11,12 @@ public sealed class ColumnClassifier
     /// <summary>Most sensitive first: when votes disagree, the earlier type wins. Unlisted types rank last.</summary>
     private static readonly SensitiveDataType[] SensitivityOrder =
     [
-        SensitiveDataType.Ssn, SensitiveDataType.DateOfBirth, SensitiveDataType.Name, SensitiveDataType.Email,
-        SensitiveDataType.Phone, SensitiveDataType.StreetAddress, SensitiveDataType.AddressUnit, SensitiveDataType.City,
-        SensitiveDataType.County, SensitiveDataType.Zip, SensitiveDataType.Address, SensitiveDataType.Identifier,
-        SensitiveDataType.Date, SensitiveDataType.FreeText, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.Ssn, SensitiveDataType.CreditCard, SensitiveDataType.DateOfBirth, SensitiveDataType.Name,
+        SensitiveDataType.Email, SensitiveDataType.Phone, SensitiveDataType.IpAddress, SensitiveDataType.Url,
+        SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.StreetAddress,
+        SensitiveDataType.AddressUnit, SensitiveDataType.City, SensitiveDataType.County, SensitiveDataType.Zip,
+        SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.Age, SensitiveDataType.Date,
+        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.State, SensitiveDataType.Country,
         SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
 
@@ -42,7 +44,9 @@ public sealed class ColumnClassifier
         new SsnDetector(), new DateOfBirthDetector(), new NameDetector(), new EmailDetector(), new PhoneDetector(),
         new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
         new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
-        new DateDetector(), new MoneyDetector(), new CodeDetector(),
+        new CreditCardDetector(), new IpAddressDetector(), new UrlDetector(), new VehicleIdDetector(),
+        new SpecialCategoryDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
+        new CodeDetector(),
     ];
 
     /// <summary>Classifies one column.</summary>
@@ -75,11 +79,28 @@ public sealed class ColumnClassifier
 
         if (candidateVotes.Count == 0)
         {
-            return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text");
+            return new ColumnPlan(index, header, SensitiveDataType.FreeText, "no header or value pattern matched; masked as free text",
+                DetectionConfidence.Low);
         }
 
-        var winningVote = WithoutGroupsThatHaveAPart(candidateVotes).OrderBy(v => Rank(v.Category)).First();
-        return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason);
+        var remainingVotes = WithoutGroupsThatHaveAPart(candidateVotes).ToList();
+        var winningVote = remainingVotes.OrderBy(v => Rank(v.Category)).First();
+        return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason, ConfidenceOf(strongVotes.Count > 0, remainingVotes));
+    }
+
+    /// <summary>
+    /// How sure the guess is: Low when only weak evidence (or none) backed it, Medium when strong votes named
+    /// different types and sensitivity broke the tie, High when the strong evidence agreed.
+    /// </summary>
+    private static DetectionConfidence ConfidenceOf(bool hadStrongVotes, IReadOnlyList<ColumnVote> remainingVotes)
+    {
+        if (!hadStrongVotes)
+        {
+            return DetectionConfidence.Low;
+        }
+
+        var typesNamed = remainingVotes.Select(vote => vote.Category).Distinct().Count();
+        return typesNamed > 1 ? DetectionConfidence.Medium : DetectionConfidence.High;
     }
 
     /// <summary>Whether a column holds sensitive data: its classified type is anything but Safe, Money, Code, State or Country.</summary>

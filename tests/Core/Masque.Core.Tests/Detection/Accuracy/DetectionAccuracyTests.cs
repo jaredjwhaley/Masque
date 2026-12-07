@@ -18,7 +18,7 @@ public class DetectionAccuracyTests
     private sealed record LabeledColumn(SensitiveDataType Expected, string Header, IReadOnlyList<string> Samples);
 
     /// <summary>One labeled column with the type the classifier chose.</summary>
-    private sealed record ScoredColumn(LabeledColumn Column, SensitiveDataType Predicted)
+    private sealed record ScoredColumn(LabeledColumn Column, SensitiveDataType Predicted, DetectionConfidence Confidence)
     {
         public bool IsExact => Predicted == Column.Expected;
 
@@ -55,8 +55,8 @@ public class DetectionAccuracyTests
     [Fact]
     public void Corpus_HasNoUnexpectedLeaks()
     {
-        // Header|reason. Names repeated under a code header look exactly like codes until a name list exists (phase 3).
-        string[] knownLeaks = ["Type"];
+        // None known: the name lists (2026-12-07) fixed the last one, names repeated under a "Type" header.
+        string[] knownLeaks = [];
 
         var leaks = ScoreCorpus().Where(s => s.IsLeak).Select(s => s.Column.Header).ToList();
 
@@ -67,7 +67,8 @@ public class DetectionAccuracyTests
     {
         var classifier = ColumnClassifier.CreateDefault();
         return LoadCorpus()
-            .Select(column => new ScoredColumn(column, classifier.Classify(0, column.Header, [.. column.Samples]).Category))
+            .Select(column => (Column: column, Plan: classifier.Classify(0, column.Header, [.. column.Samples])))
+            .Select(pair => new ScoredColumn(pair.Column, pair.Plan.Category, pair.Plan.Confidence))
             .ToList();
     }
 
@@ -111,6 +112,10 @@ public class DetectionAccuracyTests
         report.AppendLine(culture, $"- Masked or passed correctly (the safety question): {Percent(scored.Count(s => !s.IsLeak && !s.IsOverMasked), scored.Count)}");
         report.AppendLine(culture, $"- Leaks (should be masked, passed raw): {scored.Count(s => s.IsLeak)}");
         report.AppendLine(culture, $"- Over-masked (could pass, got masked): {scored.Count(s => s.IsOverMasked)}");
+        // Confidence is only useful if the misses are the ones it flags: count how many misses asked to be checked.
+        var misses = scored.Where(s => !s.IsExact).ToList();
+        report.AppendLine(culture, $"- Misses flagged low or medium confidence (a reviewer would be asked to check): {Percent(misses.Count(s => s.Confidence != DetectionConfidence.High), misses.Count)}");
+        report.AppendLine(culture, $"- Correct guesses flagged low or medium (needless checks): {Percent(scored.Count(s => s.IsExact && s.Confidence != DetectionConfidence.High), scored.Count(s => s.IsExact))}");
         report.AppendLine();
 
         // Precision: of the columns labeled X by Masque, how many really were X.
@@ -133,12 +138,12 @@ public class DetectionAccuracyTests
         report.AppendLine();
         report.AppendLine("## Misses");
         report.AppendLine();
-        report.AppendLine("| Header | Expected | Got | Kind |");
-        report.AppendLine("|---|---|---|---|");
+        report.AppendLine("| Header | Expected | Got | Kind | Confidence |");
+        report.AppendLine("|---|---|---|---|---|");
         foreach (var miss in scored.Where(s => !s.IsExact).OrderBy(s => s.Column.Expected).ThenBy(s => s.Column.Header, StringComparer.Ordinal))
         {
             var kind = miss.IsLeak ? "**LEAK**" : miss.IsOverMasked ? "over-masked" : miss.IsRightGroup ? "same group" : "wrong type, still masked";
-            report.AppendLine(culture, $"| {miss.Column.Header} | {miss.Column.Expected} | {miss.Predicted} | {kind} |");
+            report.AppendLine(culture, $"| {miss.Column.Header} | {miss.Column.Expected} | {miss.Predicted} | {kind} | {miss.Confidence} |");
         }
 
         return report.ToString();

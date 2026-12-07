@@ -9,7 +9,8 @@ namespace Masque.Core.Detection;
 public sealed partial class MoneyDetector() : SensitiveDataDetector(
     SensitiveDataType.Money,
     headerKeywords: ["amount", "amt", "pay", "wage", "wages", "salary", "rate", "hours", "hrs", "gross", "net", "tax",
-        "deduction", "premium", "balance", "total", "ytd", "earning"])
+        "deduction", "premium", "balance", "total", "ytd", "earning", "copay", "coinsurance", "deductible", "cost",
+        "price", "fee", "charge", "billed"])
 {
     /// <inheritdoc />
     public override bool ValuesAllow(IReadOnlyList<string> values) => LooksLikeMoney(values);

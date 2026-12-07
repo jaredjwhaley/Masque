@@ -48,7 +48,9 @@ public class ColumnClassifierTests
     [Fact]
     public void Classify_MoneyHeaderWithNonNumbers_IsMasked()
     {
-        Classify("Rate", "Pat Smith", "Lee Kim").Category.ShouldBe(SensitiveDataType.FreeText);
+        // The values are person names, so the name lists now catch them; before those lists this fell to FreeText.
+        Classify("Rate", "Pat Smith", "Lee Kim").Category.ShouldBe(SensitiveDataType.Name);
+        Classify("Rate", "pending review", "see notes").Category.ShouldBe(SensitiveDataType.FreeText);
     }
 
     [Fact]
@@ -187,12 +189,13 @@ public class ColumnClassifierTests
         _classifier.LooksLikeSensitiveValue(value).ShouldBe(expected);
     }
 
-    /// <summary>Only Safe, Money, Code, State and Country are not sensitive.</summary>
+    /// <summary>Only Safe, Money, Code, State, Country and Year are not sensitive.</summary>
     [Fact]
     public void IsSensitive_OnlyPassThroughTypesAreNot()
     {
         Enum.GetValues<SensitiveDataType>().Where(t => !t.IsSensitive()).ShouldBe(
-            [SensitiveDataType.Safe, SensitiveDataType.Money, SensitiveDataType.Code, SensitiveDataType.State, SensitiveDataType.Country],
+            [SensitiveDataType.Safe, SensitiveDataType.Money, SensitiveDataType.Code, SensitiveDataType.State,
+                SensitiveDataType.Country, SensitiveDataType.Year],
             ignoreOrder: true);
     }
 
