@@ -1,3 +1,4 @@
+using System.Globalization;
 using Masque.Core.Policy;
 
 namespace Masque.Core.Detection;
@@ -18,9 +19,15 @@ public sealed class ColumnClassifier
         SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.DiagnosisCode, SensitiveDataType.StreetAddress,
         SensitiveDataType.AddressUnit, SensitiveDataType.City, SensitiveDataType.County, SensitiveDataType.Zip,
         SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.BirthYear, SensitiveDataType.Age, SensitiveDataType.Date,
-        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.NonPersonalDate, SensitiveDataType.State, SensitiveDataType.Country,
         SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
+
+    /// <summary>A refined type and the general type whose vote it replaces when both vote.</summary>
+    private static readonly Dictionary<SensitiveDataType, SensitiveDataType> Refinements = new()
+    {
+        [SensitiveDataType.NonPersonalDate] = SensitiveDataType.Date,
+    };
 
     private readonly IReadOnlyList<ISensitiveDataDetector> _detectors;
 
@@ -47,7 +54,7 @@ public sealed class ColumnClassifier
         new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
         new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
         new CreditCardDetector(), new IpAddressDetector(), new UrlDetector(), new VehicleIdDetector(),
-        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
+        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new NonPersonalDateDetector(), new DateDetector(), new MoneyDetector(),
         new CodeDetector(),
     ];
 
@@ -85,7 +92,7 @@ public sealed class ColumnClassifier
                 DetectionConfidence.Low);
         }
 
-        var remainingVotes = WithoutGroupsThatHaveAPart(candidateVotes).ToList();
+        var remainingVotes = WithoutRefinedVotes(WithoutGroupsThatHaveAPart(candidateVotes).ToList()).ToList();
         var winningVote = remainingVotes.OrderBy(v => Rank(v.Category)).First();
         return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason, ConfidenceOf(strongVotes.Count > 0, remainingVotes));
     }
@@ -131,6 +138,49 @@ public sealed class ColumnClassifier
             && _detectors.Any(detector => requirements.Masks(detector.Type) && detector.MatchesValue(value));
     }
 
+    /// <summary>
+    /// Whether a value in a column whose type is kept (shown or copied as it is) must be masked anyway: it looks like
+    /// a sensitive type (a stray SSN in a code column), or it no longer looks like the kept type. Fail closed.
+    /// </summary>
+    /// <param name="keptType">The column's reviewed type, one the standards let stay.</param>
+    /// <param name="value">One value; null and blank never need masking.</param>
+    /// <param name="requirements">What the caller's standards require masked.</param>
+    /// <returns><see langword="true"/> when the value must be masked.</returns>
+    public bool KeptValueNeedsMasking(SensitiveDataType keptType, string? value, MaskingRequirements requirements)
+    {
+        ArgumentNullException.ThrowIfNull(requirements);
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        // A non-personal date would trip the Date detector's shape check below, so it is judged by its own shape: a
+        // value that is a date can't also be an SSN, email or name; anything else fails closed.
+        if (keptType == SensitiveDataType.NonPersonalDate)
+        {
+            return !DateDetector.IsDate(value);
+        }
+
+        if (LooksLikeSensitiveValue(value, requirements))
+        {
+            return true;
+        }
+
+        // Each kept type re-checks that the value still looks like that type; anything else fails closed.
+        return keptType switch
+        {
+            SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([value]),
+            SensitiveDataType.Code => !CodeDetector.IsCodeValue(value),
+            SensitiveDataType.State => !StateDetector.IsStateOrTerritory(value),
+            SensitiveDataType.Country => !CountryDetector.IsCountry(value),
+            SensitiveDataType.Year or SensitiveDataType.BirthYear => !YearDetector.IsYear(value),
+            SensitiveDataType.DiagnosisCode => !DiagnosisCodeDetector.IsDiagnosisCode(value),
+            SensitiveDataType.Age => !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _),
+            _ => false,
+        };
+    }
+
     private static void AddIfPresent(List<ColumnVote> votes, ColumnVote? vote)
     {
         if (vote is not null)
@@ -153,6 +203,21 @@ public sealed class ColumnClassifier
             .ToHashSet();
 
         return votes.Where(vote => !groupsWithAPartVoting.Contains(vote.Category));
+    }
+
+    /// <summary>
+    /// Drops the vote of a general type when a refinement of it also voted: a pay-date header names the column more
+    /// precisely than the word "date", so it is a <see cref="SensitiveDataType.NonPersonalDate"/>. The refinement's
+    /// own detector already refused headers that tie the date to a person.
+    /// </summary>
+    private static IEnumerable<ColumnVote> WithoutRefinedVotes(IReadOnlyList<ColumnVote> votes)
+    {
+        var refinedTypes = votes
+            .Where(vote => Refinements.ContainsKey(vote.Category))
+            .Select(vote => Refinements[vote.Category])
+            .ToHashSet();
+
+        return votes.Where(vote => !refinedTypes.Contains(vote.Category));
     }
 
     private static int Rank(SensitiveDataType type)

@@ -3,8 +3,10 @@ using System.Data.Common;
 using Masque.Core;
 using Masque.Core.Config;
 using Masque.Core.Detection;
+using Masque.Core.Fakes;
 using Masque.Core.Policy;
 using Masque.Core.Query;
+using Masque.Core.Tables;
 using Masque.Core.Vault;
 using Masque.Data.Access;
 using Masque.Data.Dialects;
@@ -28,6 +30,12 @@ public sealed class MasqueGate : IDisposable
     private readonly ColumnPlanner _planner;
     private readonly ValueMasker _masker;
     private readonly IDisposable? _ownedVault;
+    private readonly ITokenVault _tokenVault;
+    private readonly ColumnClassifier _classifier;
+    private readonly Func<(ITokenVault Vault, IDisposable? Owned)>? _openFakesVault;
+    private readonly Lock _fakeCopyLock = new();
+    private FakeMaker? _fakeMaker;
+    private IDisposable? _ownedFakesVault;
 
     /// <summary>Creates a gate from its parts. Most applications use <see cref="Create"/> or <c>AddMasque</c> instead.</summary>
     /// <param name="policy">Who may see which types raw, and who may write.</param>
@@ -37,6 +45,10 @@ public sealed class MasqueGate : IDisposable
     /// <param name="dialects">The databases this gate can handle.</param>
     /// <param name="classifier">Classifies new tables and spots sensitive-looking values; defaults to the standard set.</param>
     /// <param name="random">Randomness for new tokens; defaults to a cryptographic source.</param>
+    /// <param name="fakesVault">
+    /// Where the fakes for <see cref="WriteFakeCopy"/> are kept; a different vault from <paramref name="vault"/>. Null
+    /// leaves fake copies unavailable.
+    /// </param>
     public MasqueGate(
         MaskingPolicy policy,
         ICallerIdentityProvider caller,
@@ -44,8 +56,10 @@ public sealed class MasqueGate : IDisposable
         ITokenVault vault,
         IEnumerable<IMasqueDialect> dialects,
         ColumnClassifier? classifier = null,
-        IRandomSource? random = null)
-        : this(policy, caller, configs, vault, dialects, classifier, random, ownedVault: null)
+        IRandomSource? random = null,
+        ITokenVault? fakesVault = null)
+        : this(policy, caller, configs, vault, dialects, classifier, random, ownedVault: null,
+            fakesVault is null ? null : () => (fakesVault, null))
     {
     }
 
@@ -57,7 +71,8 @@ public sealed class MasqueGate : IDisposable
         IEnumerable<IMasqueDialect> dialects,
         ColumnClassifier? classifier,
         IRandomSource? random,
-        IDisposable? ownedVault)
+        IDisposable? ownedVault,
+        Func<(ITokenVault Vault, IDisposable? Owned)>? openFakesVault)
     {
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _caller = caller ?? throw new ArgumentNullException(nameof(caller));
@@ -65,7 +80,10 @@ public sealed class MasqueGate : IDisposable
         ArgumentNullException.ThrowIfNull(vault);
         _dialects = dialects?.ToList() ?? throw new ArgumentNullException(nameof(dialects));
 
+        _tokenVault = vault;
+        _openFakesVault = openFakesVault;
         var detection = classifier ?? ColumnClassifier.Default;
+        _classifier = detection;
         _reviewer = new TableReviewer(configs, new ConfigProposer(configs, detection));
         _planner = new ColumnPlanner(_reviewer);
         _masker = new ValueMasker(Tokenizer.CreateDefault(vault, random ?? CryptoRandomSource.Shared), vault, detection);
@@ -85,8 +103,9 @@ public sealed class MasqueGate : IDisposable
         var (vault, owned) = options.ResolveVault();
         try
         {
+            // The fakes vault opens only when a fake copy is first made, so other uses never create its file.
             return new MasqueGate(policy, options.Caller ?? DefaultCaller(), configs, vault,
-                options.Dialects, options.Classifier, options.Random, owned);
+                options.Dialects, options.Classifier, options.Random, owned, () => options.OpenFakesVault());
         }
         catch
         {
@@ -276,8 +295,93 @@ public sealed class MasqueGate : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes a fake copy of one CSV or Excel file (<see cref="FakeCopyWriter"/>): every value the caller's privacy
+    /// standards require masked becomes a realistic fake, and everything else is copied as it is. Each table must have a
+    /// person-reviewed config. The caller's raw grants don't apply, since the copy is made for other people and
+    /// systems; no write permission is needed, since the source is never changed.
+    /// </summary>
+    /// <param name="connection">A connection this gate wrapped, holding the file's tables.</param>
+    /// <param name="file">The file to copy.</param>
+    /// <param name="tableNames">
+    /// For each of the file's tables in order, its name in <paramref name="connection"/>; null for a table that wasn't
+    /// loaded, whose every value is then faked as free text (fail closed).
+    /// </param>
+    /// <param name="copyPath">The copy's file name, or a path in the source's folder.</param>
+    /// <returns>The copy's path and counts.</returns>
+    /// <exception cref="ReviewRequiredException">A table's config still needs a person's review; nothing is written.</exception>
+    /// <exception cref="NotSupportedException">The gate was made without a fakes vault.</exception>
+    /// <exception cref="TableFileException">The copy can't be written, or already exists.</exception>
+    public FakeCopyResult WriteFakeCopy(MaskingDbConnection connection, ITableFile file, IReadOnlyList<string?> tableNames, string copyPath)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(tableNames);
+        ArgumentException.ThrowIfNullOrWhiteSpace(copyPath);
+        if (!ReferenceEquals(connection.Gate, this))
+        {
+            throw new ArgumentException("The connection was wrapped by a different Masque gate.", nameof(connection));
+        }
+
+        if (tableNames.Count != file.Tables.Count)
+        {
+            throw new ArgumentException("Every table in the file needs a name (or null).", nameof(tableNames));
+        }
+
+        if (connection.State != ConnectionState.Open)
+        {
+            connection.Open();
+        }
+
+        var columnTypes = ReviewedColumnTypes(connection.Session, file, tableNames);
+        var requirements = _policy.GrantFor(_caller.Current()).Requirements;
+
+        // One fake copy at a time: the fake maker and its vault are single-threaded.
+        lock (_fakeCopyLock)
+        {
+            return new FakeCopyWriter(GetFakeMaker(), _classifier).Write(file, columnTypes, requirements, copyPath);
+        }
+    }
+
     /// <inheritdoc />
-    public void Dispose() => _ownedVault?.Dispose();
+    public void Dispose()
+    {
+        _ownedVault?.Dispose();
+        _ownedFakesVault?.Dispose();
+    }
+
+    /// <summary>
+    /// Each table's column types from its reviewed config, matched by header; a table that wasn't loaded gets none, so
+    /// all its columns are faked. Throws when any table still needs review.
+    /// </summary>
+    private List<IReadOnlyList<SensitiveDataType>> ReviewedColumnTypes(MasqueSession session, ITableFile file, IReadOnlyList<string?> tableNames)
+    {
+        var pendingConfigs = new List<TableConfig>();
+        var columnTypes = new List<IReadOnlyList<SensitiveDataType>>(file.Tables.Count);
+        for (var tableIndex = 0; tableIndex < file.Tables.Count; tableIndex++)
+        {
+            var listedTable = tableNames[tableIndex] is { } tableName ? session.FindListed(new TableReference(null, tableName)) : null;
+            var config = listedTable is null ? null : _reviewer.Reviewed(session, listedTable, pendingConfigs);
+            columnTypes.Add(config is null ? [] : [.. file.Tables[tableIndex].Headers.Select(config.CategoryFor)]);
+        }
+
+        return pendingConfigs.Count > 0 ? throw new ReviewRequiredException(pendingConfigs) : columnTypes;
+    }
+
+    /// <summary>The fake maker, opening the fakes vault on first use.</summary>
+    private FakeMaker GetFakeMaker()
+    {
+        if (_fakeMaker is not null)
+        {
+            return _fakeMaker;
+        }
+
+        var (fakesVault, owned) = _openFakesVault?.Invoke()
+            ?? throw new NotSupportedException("Fake copies need a fakes vault, and this Masque gate was made without one.");
+        _ownedFakesVault = owned;
+        _fakeMaker = FakeMaker.CreateDefault(fakesVault, _tokenVault, CryptoRandomSource.Shared, TimeProvider.System);
+        return _fakeMaker;
+    }
 
     /// <summary>Collects the columns masked for this caller across the statement's tables, by column name.</summary>
     private Dictionary<string, SensitiveDataType> MaskedColumns(SqlStatement statement, MasqueSession session, AccessGrant grant)

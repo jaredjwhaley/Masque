@@ -121,10 +121,13 @@ public sealed class MasqueToolServiceTests : IDisposable
         return path;
     }
 
-    /// <summary>Checks a reply holds none of the payroll workbook's values, the old pay date included.</summary>
+    /// <summary>
+    /// Checks a reply holds none of the payroll workbook's personal values. Pay dates are left out: they pass through
+    /// as non-personal dates, and a query may show them.
+    /// </summary>
     private static void ShouldHoldNoPayrollValues(ToolReply reply)
     {
-        foreach (var value in new[] { PayrollName, PayrollSsn, "Bo Yen", "900-22-2222", "2026-11-20", "11/20/2026" })
+        foreach (var value in new[] { PayrollName, PayrollSsn, "Bo Yen", "900-22-2222" })
         {
             reply.Text.ShouldNotContain(value, Case.Insensitive);
         }
@@ -556,8 +559,8 @@ public sealed class MasqueToolServiceTests : IDisposable
     }
 
     /// <summary>
-    /// The weekly payroll job end to end: PayDate is masked when read, yet an UPDATE may set it to a date the
-    /// assistant supplies; with saveAs the change goes to a new workbook beside the source, which is left byte for
+    /// The weekly payroll job end to end: PayDate passes through as a non-personal date, and an UPDATE may set it to
+    /// a date the assistant supplies; with saveAs the change goes to a new workbook beside the source, which is left byte for
     /// byte as it was. The reply gives the row count and the copy's name, and no value from the file.
     /// </summary>
     [Fact]
@@ -567,7 +570,9 @@ public sealed class MasqueToolServiceTests : IDisposable
         var before = File.ReadAllBytes(path);
         using var service = ServiceWithPolicy(AssistantCanWrite);
         Reviewed(service, path);
-        ShouldHoldNoPayrollValues(service.Query(path, "SELECT PayDate FROM Export", 5));
+        var payDateQuery = service.Query(path, "SELECT EmployeeName, Ssn, PayDate FROM Export", 5);
+        ShouldHoldNoPayrollValues(payDateQuery);
+        payDateQuery.Text.ShouldContain("2026-11-20");
 
         var reply = service.Execute(path, "UPDATE Export SET PayDate = '2026-11-27'", saveAs: "export-2026-11-27.xlsx");
 
@@ -782,6 +787,101 @@ public sealed class MasqueToolServiceTests : IDisposable
         File.WriteAllText(path, $"{Ssn},{Email}\n987-65-4321,lee@example.org\n");
 
         var reply = _service.Describe(path);
+
+        reply.IsError.ShouldBeTrue();
+        ShouldHoldNoRealValues(reply);
+    }
+
+    /// <summary>
+    /// A fake copy of a reviewed CSV: the copy sits beside the source as people.fake.csv with every sensitive value
+    /// replaced by a fake and the pay amounts kept; the source is unchanged; the reply gives the copy's name and
+    /// counts, never a value. No write permission is needed, since the source is never changed.
+    /// </summary>
+    [Fact]
+    public void FakeCopy_ReviewedFile_WritesTheCopyAndRepliesWithCountsOnly()
+    {
+        var path = PeopleCsv();
+        var before = File.ReadAllText(path);
+        Reviewed(_service, path);
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("people.fake.csv");
+        reply.Text.ShouldContain("2 rows");
+        ShouldHoldNoRealValues(reply);
+        File.ReadAllText(path).ShouldBe(before);
+        var copy = File.ReadAllText(Path.Combine(_data, "people.fake.csv"));
+        foreach (var realValue in RealValues)
+        {
+            copy.ShouldNotContain(realValue, Case.Insensitive);
+        }
+
+        copy.ShouldContain("\"1,234.56\"");
+        copy.ShouldContain("980.00");
+    }
+
+    /// <summary>The fakes live in their own vault file, never in the token vault.</summary>
+    [Fact]
+    public void FakeCopy_KeepsFakesInTheirOwnVault()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+
+        _service.FakeCopy(path);
+
+        File.Exists(Path.Combine(_folder, "fakes.db")).ShouldBeTrue();
+    }
+
+    /// <summary>A file whose config no person has reviewed gets the review prompt and no copy.</summary>
+    [Fact]
+    public void FakeCopy_UnreviewedFile_AsksForReviewAndWritesNothing()
+    {
+        var path = PeopleCsv();
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("No copy written");
+        ShouldHoldNoRealValues(reply);
+        File.Exists(Path.Combine(_data, "people.fake.csv")).ShouldBeFalse();
+    }
+
+    /// <summary>A copy that already exists is never overwritten.</summary>
+    [Fact]
+    public void FakeCopy_CopyExists_IsRefused()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+        _service.FakeCopy(path);
+        var firstCopy = File.ReadAllText(Path.Combine(_data, "people.fake.csv"));
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeTrue();
+        File.ReadAllText(Path.Combine(_data, "people.fake.csv")).ShouldBe(firstCopy);
+    }
+
+    /// <summary>The copy's name can be chosen; it must keep the source's extension.</summary>
+    [Fact]
+    public void FakeCopy_NamedCopy_UsesTheName()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+
+        var reply = _service.FakeCopy(path, "people-uat.csv");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        File.Exists(Path.Combine(_data, "people-uat.csv")).ShouldBeTrue();
+    }
+
+    /// <summary>Databases and folders are refused: a fake copy is of one CSV or Excel file.</summary>
+    [Fact]
+    public void FakeCopy_DatabaseSource_IsRefused()
+    {
+        ClinicSource();
+
+        var reply = _service.FakeCopy("clinic");
 
         reply.IsError.ShouldBeTrue();
         ShouldHoldNoRealValues(reply);

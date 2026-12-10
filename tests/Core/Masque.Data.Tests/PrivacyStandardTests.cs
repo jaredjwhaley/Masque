@@ -74,6 +74,44 @@ public sealed class PrivacyStandardTests
         Scalar(connection, "SELECT Dx FROM Diagnoses WHERE Id = 1").ShouldBe(DiabetesCode);
     }
 
+    /// <summary>A reviewed pay-date column comes back raw: no standard masks a date that isn't about a person.</summary>
+    [Fact]
+    public void Non_personal_dates_pass_through()
+    {
+        using var harness = CreateWithPayDates();
+        using var connection = harness.Gate().Wrap(harness.Inner);
+
+        Scalar(connection, "SELECT PayDate FROM Payments WHERE Id = 1").ShouldBe("2026-12-04");
+    }
+
+    /// <summary>A value in a pay-date column that isn't a date is masked (fail closed), the dates beside it are not.</summary>
+    [Fact]
+    public void Non_personal_date_column_masks_a_stray_value()
+    {
+        using var harness = CreateWithPayDates();
+        harness.Run("INSERT INTO Payments VALUES (2, 'Pat Smith')");
+        using var connection = harness.Gate().Wrap(harness.Inner);
+
+        Scalar(connection, "SELECT PayDate FROM Payments WHERE Id = 2").ShouldNotBe("Pat Smith");
+        Scalar(connection, "SELECT PayDate FROM Payments WHERE Id = 1").ShouldBe("2026-12-04");
+    }
+
+    /// <summary>The standard harness plus a reviewed Payments table whose PayDate column is a non-personal date.</summary>
+    private static MasqueHarness CreateWithPayDates()
+    {
+        var harness = Create();
+        harness.Run("""
+            CREATE TABLE Payments (Id INTEGER PRIMARY KEY, PayDate TEXT);
+            INSERT INTO Payments VALUES (1, '2026-12-04');
+            """);
+        harness.Configs.Save(new MaskConfig(SchemaFingerprint.Compute(["Id", "PayDate"]), ReviewedByPerson: true,
+        [
+            new ColumnRule("Id", SensitiveDataType.Safe, "test"),
+            new ColumnRule("PayDate", SensitiveDataType.NonPersonalDate, "test"),
+        ]));
+        return harness;
+    }
+
     /// <summary>The standard harness plus a reviewed Diagnoses table whose Dx column holds ICD-10 codes.</summary>
     private static MasqueHarness CreateWithDiagnoses()
     {

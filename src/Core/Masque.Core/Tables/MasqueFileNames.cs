@@ -3,9 +3,9 @@ using System.Globalization;
 namespace Masque.Core.Tables;
 
 /// <summary>
-/// Names and checks for the files Masque writes beside a data file: dated backups and temporary save files. Both keep
-/// the data file's extension, so a guard that protects data files by extension protects them too; folder scans use
-/// <see cref="IsWorkFile"/> to skip them.
+/// Names and checks for the files Masque writes beside a data file: dated backups, temporary save files and fake
+/// copies. All keep the data file's extension, so a guard that protects data files by extension protects them too;
+/// folder scans use <see cref="IsWorkFile"/> to skip them.
 /// </summary>
 public static class MasqueFileNames
 {
@@ -15,9 +15,13 @@ public static class MasqueFileNames
     /// <summary>The marker in every temporary save file's name, before the data file's extension.</summary>
     public const string SavingMarker = ".masque-saving";
 
+    /// <summary>The marker in a fake copy's default name ("people.fake.csv"), before the data file's extension.</summary>
+    public const string FakeMarker = ".fake";
+
     /// <summary>
-    /// Whether a file is one of Masque's backups or temporary save files, in today's naming
-    /// ("people.20261124-153000.masque-backup.csv") or the earlier one ("people.csv.20261120-153000.masque-backup").
+    /// Whether a file is one of Masque's backups, temporary save files or fake copies, in today's naming
+    /// ("people.20261124-153000.masque-backup.csv", "people.fake.csv") or the earlier one
+    /// ("people.csv.20261120-153000.masque-backup"). Fake copies are skipped so they never join the real tables.
     /// </summary>
     /// <param name="path">A file path or name.</param>
     /// <returns><see langword="true"/> for Masque's own files.</returns>
@@ -26,7 +30,7 @@ public static class MasqueFileNames
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var name = Path.GetFileName(path);
-        return HasMarker(name, BackupMarker) || HasMarker(name, SavingMarker);
+        return HasMarker(name, BackupMarker) || HasMarker(name, SavingMarker) || HasMarker(name, FakeMarker);
     }
 
     /// <summary>"people.20261124-153000.masque-backup.csv" in local time, with a counter if that name is taken.</summary>

@@ -20,6 +20,9 @@ public static class MasquePaths
     /// <summary>Default vault file.</summary>
     public static readonly string DefaultVault = Path.Combine(Root, "vault.db");
 
+    /// <summary>Default fakes vault file: the fakes made for fake copies, kept apart from the tokens.</summary>
+    public static readonly string DefaultFakes = Path.Combine(Root, "fakes.db");
+
     /// <summary>Default folder of saved column configs.</summary>
     public static readonly string DefaultConfigs = Path.Combine(Root, "configs");
 

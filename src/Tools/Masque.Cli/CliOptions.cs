@@ -24,7 +24,10 @@ public static class ExitCodes
 /// <param name="Accept">Mark a proposed column config as reviewed by a person and continue.</param>
 /// <param name="VaultPath">The vault file.</param>
 /// <param name="ConfigFolder">The folder of saved column configs.</param>
-public sealed record CliOptions(string InputPath, string? OutputPath, bool Accept, string VaultPath, string ConfigFolder)
+/// <param name="Fake">Write a fake copy (realistic fakes) instead of a masked copy (tokens).</param>
+/// <param name="FakesPath">The fakes vault, used with <paramref name="Fake"/>.</param>
+public sealed record CliOptions(
+    string InputPath, string? OutputPath, bool Accept, string VaultPath, string ConfigFolder, bool Fake = false, string? FakesPath = null)
 {
     /// <summary>Help text shown for --help and after a usage error.</summary>
     public static string Usage { get; } = $"""
@@ -38,9 +41,18 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
         one and stops so you can review the saved config. Run again with --accept once
         you have reviewed it; files with the same columns then run without stopping.
 
+        With --fake, writes <file>.fake.csv instead: every sensitive value becomes a
+        realistic fake that passes format checks (SSNs start with 9, phones are 555-01xx,
+        emails end in .invalid), for test and UAT systems. Every type any privacy
+        standard masks is faked; amounts, codes and pay dates are copied as they are.
+        The same real value always gets the same fake. An existing copy is never
+        overwritten.
+
         Options:
-          --out <path>      Where to write the masked copy (default: <file>.masque.csv)
+          --out <path>      Where to write the copy (default: <file>.masque.csv, or <file>.fake.csv)
           --accept          Mark the proposed config as reviewed and continue
+          --fake            Write a fake copy instead of a masked copy
+          --fakes <path>    Fakes vault for --fake (default: {MasquePaths.DefaultFakes})
           --vault <path>    Token vault (default: {MasquePaths.DefaultVault})
           --configs <dir>   Saved column configs (default: {MasquePaths.DefaultConfigs})
           -h, --help        Show this help
@@ -70,8 +82,9 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
     public static bool TryParse(IReadOnlyList<string> arguments, out CliOptions? options, out string? error)
     {
         options = null;
-        string? input = null, output = null, vault = null, configs = null;
+        string? input = null, output = null, vault = null, configs = null, fakes = null;
         var accept = false;
+        var fake = false;
 
         for (var argumentIndex = 0; argumentIndex < arguments.Count; argumentIndex++)
         {
@@ -81,7 +94,10 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
                 case "--accept":
                     accept = true;
                     break;
-                case "--out" or "--vault" or "--configs":
+                case "--fake":
+                    fake = true;
+                    break;
+                case "--out" or "--vault" or "--configs" or "--fakes":
                     if (argumentIndex + 1 >= arguments.Count)
                     {
                         error = $"{argument} needs a value.";
@@ -91,6 +107,7 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
                     var value = arguments[++argumentIndex];
                     if (argument == "--out") output = value;
                     else if (argument == "--vault") vault = value;
+                    else if (argument == "--fakes") fakes = value;
                     else configs = value;
                     break;
                 case not null when argument.StartsWith('-'):
@@ -114,7 +131,8 @@ public sealed record CliOptions(string InputPath, string? OutputPath, bool Accep
             return false;
         }
 
-        options = new CliOptions(input, output, accept, vault ?? MasquePaths.DefaultVault, configs ?? MasquePaths.DefaultConfigs);
+        options = new CliOptions(input, output, accept, vault ?? MasquePaths.DefaultVault, configs ?? MasquePaths.DefaultConfigs,
+            fake, fakes ?? MasquePaths.DefaultFakes);
         error = null;
         return true;
     }

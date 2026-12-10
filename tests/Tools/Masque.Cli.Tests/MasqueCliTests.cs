@@ -178,4 +178,53 @@ public sealed class MasqueCliTests : IDisposable
         MasqueCli.Run(["--help"], _standardOutput, _standardError, _protector).ShouldBe(ExitCodes.Success);
         _standardOutput.ToString().ShouldContain("Usage: masque");
     }
+
+    /// <summary>
+    /// --fake writes people.fake.csv beside the input: sensitive values become realistic fakes (an SSN still looks
+    /// like an SSN but starts with 9), amounts are copied as they are, the fakes go to their own vault, and the
+    /// console shows counts and paths only.
+    /// </summary>
+    [Fact]
+    public void Fake_WritesAFakeCopyAndPrintsNoValues()
+    {
+        var input = StandardInput();
+        var fakesPath = Path.Combine(_folder, "fakes.db");
+
+        Run(input, "--fake", "--fakes", fakesPath, "--accept").ShouldBe(ExitCodes.Success);
+
+        var copy = File.ReadAllText(Path.Combine(_folder, "people.fake.csv"));
+        foreach (var realValue in new[] { Ssn, FirstName, Email, Note, "987-65-4321", "lee@example.org" })
+        {
+            copy.ShouldNotContain(realValue);
+            AllConsoleText.ShouldNotContain(realValue);
+        }
+
+        copy.ShouldContain("\"1,234.56\"");
+        copy.Split('\n')[1].ShouldMatch(@"^9\d{2}-\d{2}-\d{4},");
+        File.Exists(fakesPath).ShouldBeTrue();
+        _standardOutput.ToString().ShouldContain("people.fake.csv");
+    }
+
+    /// <summary>--fake still stops for review on a new set of columns, and writes nothing.</summary>
+    [Fact]
+    public void Fake_NewColumns_NeedsReview()
+    {
+        var input = StandardInput();
+
+        Run(input, "--fake").ShouldBe(ExitCodes.NeedsReview);
+
+        File.Exists(Path.Combine(_folder, "people.fake.csv")).ShouldBeFalse();
+    }
+
+    /// <summary>An existing fake copy is never overwritten.</summary>
+    [Fact]
+    public void Fake_CopyExists_IsAnErrorAndLeavesIt()
+    {
+        var input = StandardInput();
+        var copyPath = WriteInput("people.fake.csv", "keep me\n");
+
+        Run(input, "--fake", "--fakes", Path.Combine(_folder, "fakes.db"), "--accept").ShouldBe(ExitCodes.Error);
+
+        File.ReadAllText(copyPath).ShouldBe("keep me\n");
+    }
 }

@@ -16,8 +16,8 @@ public sealed class SourceException(string message) : Exception(message);
 /// <param name="Name">The source's display name (a file, folder or named source).</param>
 /// <param name="Connection">The open raw connection; disposed with this object.</param>
 /// <param name="Files">
-/// For CSV and Excel data opened for writing: the files behind the in-memory copy, to save writes back to.
-/// Null for databases, and for files opened only to read.
+/// For CSV and Excel data: the files behind the in-memory copy, to save writes back to (when opened for writing) or to
+/// make a fake copy of. Null for databases.
 /// </param>
 public sealed record OpenedSource(string Name, DbConnection Connection, LoadedFiles? Files = null) : IDisposable
 {
@@ -158,12 +158,7 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
             HeaderRow.EnsureLooksLikeHeaders(table.Table.Name, table.Table.Headers);
         }
 
-        if (!writable)
-        {
-            return new OpenedSource(name, SqliteSources.LoadTables(tables.Select(t => t.Table)));
-        }
-
-        var files = new LoadedFiles(tables);
+        var files = new LoadedFiles(tables, writable);
         return new OpenedSource(name, files.Connection, files);
     }
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Masque.Core;
 using Masque.Core.Config;
+using Masque.Core.Tables;
 using Masque.Data.Masking;
 
 namespace Masque.Mcp;
@@ -41,15 +42,16 @@ public static class ReplyFormatter
         return text.ToString();
     }
 
-    /// <summary>Explains that tables need review before a query can return rows.</summary>
+    /// <summary>Explains that tables need review before a query can return rows (or a fake copy be written).</summary>
     /// <param name="tables">The tables needing review.</param>
+    /// <param name="outcome">What didn't happen, opening the reply.</param>
     /// <returns>The reply text.</returns>
-    public static string NeedsReview(IReadOnlyList<TableConfig> tables)
+    public static string NeedsReview(IReadOnlyList<TableConfig> tables, string outcome = "No rows returned")
     {
         ArgumentNullException.ThrowIfNull(tables);
 
         var text = new StringBuilder();
-        text.AppendLine("No rows returned: Masque has not yet been told which columns are sensitive in these tables.");
+        text.AppendLine(CultureInfo.InvariantCulture, $"{outcome}: Masque has not yet been told which columns are sensitive in these tables.");
         foreach (var table in tables)
         {
             text.AppendLine();
@@ -129,6 +131,38 @@ public static class ReplyFormatter
             text.Append(" Nothing in the file changed, so no copy was saved.");
         }
 
+        return text.ToString();
+    }
+
+    /// <summary>Reports a fake copy: where it is and how many values of each type were faked, never a value.</summary>
+    /// <param name="source">The source's display name.</param>
+    /// <param name="result">The copy's path and counts.</param>
+    /// <returns>The reply text.</returns>
+    public static string FakeCopied(string source, FakeCopyResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        var text = new StringBuilder(string.Create(CultureInfo.InvariantCulture,
+            $"{source}: wrote a fake copy of {Count(result.RowCount, "row")} as {result.CopyPath}; the source was not changed."));
+        if (result.FakedCellCounts.Count == 0)
+        {
+            text.Append(" No value needed faking.");
+        }
+        else
+        {
+            text.Append(" Faked: ");
+            text.AppendJoin(", ", result.FakedCellCounts.OrderBy(entry => entry.Key.ToString(), StringComparer.Ordinal)
+                .Select(entry => string.Create(CultureInfo.InvariantCulture, $"{entry.Key} {entry.Value}")));
+            text.Append('.');
+        }
+
+        if (result.StrayValuesFaked > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" {Count(result.StrayValuesFaked, "value")} in kept columns looked sensitive and became sample text.");
+        }
+
+        text.Append(" Every other value is copied as it is.");
         return text.ToString();
     }
 

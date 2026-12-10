@@ -50,10 +50,23 @@ It writes `people.masque.csv`. Files with the same columns run without stopping 
 | --- | --- |
 | `--out <path>` | `<file>.masque.csv` |
 | `--accept` | Mark the proposed config as reviewed |
+| `--fake` | Write a fake copy (`<file>.fake.csv`) instead; see [Fake copies](#fake-copies) |
+| `--fakes <path>` | `%LOCALAPPDATA%\Masque\fakes.db` (the fakes vault, with `--fake`) |
 | `--vault <path>` | `%LOCALAPPDATA%\Masque\vault.db` |
 | `--configs <dir>` | `%LOCALAPPDATA%\Masque\configs` |
 
 Exit codes: 0 done, 1 error, 2 review needed, 64 bad arguments.
+
+## Fake copies
+
+A masked copy holds tokens, which are built to be recognized (`[ADDRESS-1A2B3C4D]`, or an SSN-shaped token that Masque's write path turns back into the real value). A test or UAT system needs something else: a file that looks real and passes its format checks, with no real person in it. `masque people.csv --fake` (or the `masque_fake_copy` MCP tool, which also takes Excel workbooks) writes `people.fake.csv` beside the source:
+
+- Every value the privacy standards require masked becomes a realistic fake: names from the Census lists, `9xx` SSNs, phones in the fictional `555-0100` to `555-0199` block under a real area code, `first.last@example.invalid` emails, Luhn-valid card numbers starting with 0, VINs with a valid check digit, and streets, cities and counties from made-up and public lists. Birth dates and other personal dates keep the year and get a new month and day. ZIP codes keep their first three digits (`000` for small areas), and ages of 90 and over become `90`. A whole address is split into its parts, each faked on its own, with the state kept.
+- Everything else is copied exactly: amounts, codes, pay dates. A value in a kept column that looks sensitive (an SSN in a code column) is replaced by sample text anyway. In Excel, numbers stay numbers and dates stay dates.
+- The same real value always gets the same fake, in every file and every week, so joins between copies and repeat runs line up. The fakes are kept in their own encrypted vault (`fakes.db`), apart from the tokens, so no fake can be traced to a token. A fake is never equal to a token either, so Masque's write path can't turn one back into real data.
+- The source is never changed and an existing copy is never overwritten. The file's config must be reviewed first, as for a masked copy. Only the copy's path and counts are printed.
+
+The CLI fakes every type any standard masks. The MCP tool follows the policy's standards for the `assistant` caller, but not its raw grants: those decide what one person sees, and a copy is made for other people and systems. The tool needs no write permission, since it never changes the source; keep it behind the approval prompt like `masque_execute`.
 
 ### Install from source
 
@@ -126,7 +139,7 @@ Each table shape (its set of column headers) gets a config file in the configs f
 
 **Privacy standards:** a policy file's `"standards"` list (`HipaaSafeHarbor`, `PciDss`, `Gdpr`) says which laws the data falls under; Masque masks what any of them requires and keeps the rest. Leaving it out applies all of them. A connection (`WithMasque(gate, additionalStandards: [...])`), an EF Core context, a command (`AdditionalStandards`) or an MCP query (`standards`) may add standards, never remove them. Under HIPAA alone, diagnosis codes and race pass; GDPR masks them. Birth years 90+ years back are grouped ("1936 or earlier").
 
-Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, years (`Year`), short codes, money, and ages up to 89 (`Age`; 90 and over become `90+`). Race, ethnicity, religion and similar GDPR special categories are masked (`SpecialCategory`). Card numbers (Luhn check), VINs (check digit), IP addresses and URLs are recognized by their values; person names and US cities by public-domain Census lists.
+Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, years (`Year`), dates that aren't about a person such as pay, check and period dates (`NonPersonalDate`, found by header; hire, birth and service dates stay `Date`), short codes, money, and ages up to 89 (`Age`; 90 and over become `90+`). Race, ethnicity, religion and similar GDPR special categories are masked (`SpecialCategory`). Card numbers (Luhn check), VINs (check digit), IP addresses and URLs are recognized by their values; person names and US cities by public-domain Census lists.
 
 ## Query tables through an assistant
 
@@ -138,7 +151,9 @@ Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, yea
 | `masque_query(source, sql, maxRows, allowTypes)` | Runs one `SELECT` (or `WITH ... SELECT`) and returns the rows masked. `allowTypes` can narrow, never widen, what the policy shows raw. At most 1,000 rows. |
 | `masque_execute(source, sql, saveAs?)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup, or with `saveAs` to a new file beside a single source file, which is then left unchanged. Returns a row count and the files saved, never data. |
 
-Keep `masque_execute` behind your assistant's approval prompt (in Claude Code, a permission rule that asks before each call), so a person sees every write.
+| `masque_fake_copy(source, copyName?)` | Writes a [fake copy](#fake-copies) of one reviewed CSV or Excel file beside it (`<name>.fake.<ext>` by default). Returns the copy's path and counts per type, never data. |
+
+Keep `masque_execute` and `masque_fake_copy` behind your assistant's approval prompt (in Claude Code, a permission rule that asks before each call), so a person sees every write.
 
 A **source** is a CSV/TSV file, an Excel workbook (each sheet is a table), a SQLite database, a folder of CSV and Excel files (each file is a table, so they can be joined), or a name from `sources.json` (for SQL Server, so connection strings never pass through the assistant):
 
@@ -221,7 +236,7 @@ dotnet test Masque.slnx
 ## Layout
 
 ```
-src/Core/Masque.Core/                        Masque.Core: types, detectors, configs, policy, SQL check, tokenizer, vault contract
+src/Core/Masque.Core/                        Masque.Core: types, detectors, configs, policy, SQL check, tokenizer, fakes, vault contract
 src/Core/Masque.Vault/                       Masque.Vault: encrypted SQLite vault, OS key protection
 src/Core/Masque.Data/                        Masque.Data: the gate and ADO.NET decorators, dialect contract, DI registration
 src/Adapters/Masque.Csv/                     Masque.Csv: CSV sampling and masked copies (CsvHelper)
@@ -241,7 +256,7 @@ SQL Server tests need LocalDB or a `MASQUE_TEST_SQLSERVER` connection string, an
 1. **Core** (in progress): tokenizer, rules, in-memory and encrypted SQLite vaults with Windows key protection, access policies. Next: macOS Keychain and Linux libsecret key protectors, date shifting per person, a vault a team can share.
 2. **CSV and CLI** (done): `masque file.csv` writes `file.masque.csv`; header and value detectors; saved configs with a review step. Dates are fully redacted until date shifting lands.
 3. **Data access** (first cut done): the ADO.NET gate, SQLite and SQL Server dialects, EF Core interceptors, token filters. Writes (SQL and EF Core SaveChanges) follow the exposure-only rule, with tokens swapped back to real values, and CSV and Excel writes are saved back to the files with a backup. Next: ScriptDom for SQL Server writes, Excel title rows and number formats, caching loaded files.
-4. **MCP server and hooks:** `masque_describe`, `masque_query` and `masque_execute` done. Next: hooks that block raw reads of data files, and a review step the assistant can't perform itself.
+4. **MCP server and hooks:** `masque_describe`, `masque_query`, `masque_execute` and `masque_fake_copy` done. Next: hooks that block raw reads of data files, and a review step the assistant can't perform itself.
 5. **Free text:** NER, a clipboard command, and a prompt-submit hook.
 6. **PDF** extraction.
 7. **Reveal** command: turns tokens in an assistant's answer back into real values, for you only.

@@ -18,8 +18,16 @@ internal static class ReferenceLists
     /// <summary>Incorporated U.S. places of 25,000 people or more (2023 Census estimates), without "city" or "town".</summary>
     public static FrozenSet<string> Cities { get; } = Load("Cities.txt");
 
-    /// <summary>Reads one embedded list: one entry per line, <c>#</c> lines are comments. Matching ignores case.</summary>
-    private static FrozenSet<string> Load(string fileName)
+    /// <summary>Reads one embedded list as a set; matching ignores case.</summary>
+    private static FrozenSet<string> Load(string fileName) => LoadInFileOrder(fileName).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Reads one embedded list in file order: one entry per line, <c>#</c> lines are comments. Fakes pick from these
+    /// by position, so the order must stay fixed (a set's order may change between .NET versions).
+    /// </summary>
+    /// <param name="fileName">The list's file name in <c>Detection/Data</c>.</param>
+    /// <returns>The entries, trimmed, in file order.</returns>
+    public static IReadOnlyList<string> LoadInFileOrder(string fileName)
     {
         var resourceName = $"Masque.Core.Detection.Data.{fileName}";
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
@@ -35,6 +43,6 @@ internal static class ReferenceLists
             }
         }
 
-        return entries.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        return entries;
     }
 }
