@@ -18,6 +18,11 @@ public sealed partial class ZipRule : ITokenRule
         "821", "823", "830", "831", "878", "879", "884", "890", "893",
     ];
 
+    /// <summary>Whether a 3-digit ZIP prefix covers 20,000 people or fewer, so Safe Harbor requires it be 000.</summary>
+    /// <param name="prefix">The first three digits of a ZIP code.</param>
+    /// <returns><see langword="true"/> for a small-population prefix.</returns>
+    public static bool IsRestrictedPrefix(string prefix) => RestrictedPrefixes.Contains(prefix);
+
     /// <inheritdoc />
     public SensitiveDataType Category => SensitiveDataType.Zip;
 
