@@ -54,6 +54,18 @@ public static class SqliteSources
     }
 
     /// <summary>
+    /// The names <see cref="LoadTables"/> gives the tables, in order: sheet and file names made into plain SQL names
+    /// and unique.
+    /// </summary>
+    /// <param name="tables">The tables, as they will be or were passed to <see cref="LoadTables"/>.</param>
+    /// <returns>One SQL table name per table.</returns>
+    public static IReadOnlyList<string> TableNames(IReadOnlyList<TableData> tables)
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        return [.. TableLoader.Shapes(tables).Select(shape => shape.Name)];
+    }
+
+    /// <summary>
     /// Works out what writes did to tables loaded by <see cref="LoadTables"/>: the cells that changed (with their new
     /// values), and the rows deleted and inserted, by their position in the file.
     /// </summary>

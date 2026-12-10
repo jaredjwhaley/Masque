@@ -69,6 +69,8 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
         options.Dialects.Add(new SqliteDialect());
         options.Dialects.Add(new SqlServerDialect());
 
+        // The fakes vault sits beside the token vault, so a test or a MASQUE_HOME folder keeps both together.
+        options.FakesVaultPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(vaultPath))!, Path.GetFileName(MasquePaths.DefaultFakes));
         return new MasqueToolService(new SourceResolver(new SourceCatalog(sourcesPath)), MasqueGate.Create(options));
     }
 
@@ -166,6 +168,38 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
         catch (ReviewRequiredException exception)
         {
             return new ToolReply(ReplyFormatter.NeedsReview(exception.Pending), IsError: false);
+        }
+    });
+
+    /// <summary>
+    /// Writes a fake copy of one CSV or Excel file beside it: every value the privacy standards require masked becomes
+    /// a realistic fake, the same real value always getting the same fake, and every other value is copied as it is.
+    /// Needs reviewed configs, not write permission: the source is never changed and the copy never overwrites a file.
+    /// </summary>
+    /// <param name="source">A CSV or Excel file (or a named source that is one).</param>
+    /// <param name="copyName">
+    /// Optional: the copy's file name or a path in the source's folder, keeping the source's extension. Defaults to
+    /// "&lt;name&gt;.fake&lt;extension&gt;".
+    /// </param>
+    /// <returns>The reply, with the copy's path and counts; never data.</returns>
+    public ToolReply FakeCopy(string source, string? copyName = null) => Guarded(() =>
+    {
+        using var opened = sources.Open(source);
+        if (opened.Files?.SingleFile is not { } file)
+        {
+            return Error("a fake copy is made of one CSV or Excel file; databases and folders aren't supported. Nothing was written.");
+        }
+
+        var copyPath = string.IsNullOrWhiteSpace(copyName) ? FakeCopyWriter.DefaultCopyPath(file.Path) : copyName.Trim();
+        using var connection = gate.Wrap(opened.Connection);
+        try
+        {
+            var result = gate.WriteFakeCopy(connection, file, opened.Files.TableNamesFor(file), copyPath);
+            return new ToolReply(ReplyFormatter.FakeCopied(opened.Name, result), IsError: false);
+        }
+        catch (ReviewRequiredException exception)
+        {
+            return new ToolReply(ReplyFormatter.NeedsReview(exception.Pending, "No copy written"), IsError: false);
         }
     });
 

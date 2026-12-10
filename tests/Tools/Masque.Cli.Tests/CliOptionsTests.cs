@@ -62,4 +62,16 @@ public class CliOptionsTests
     {
         CliOptions.DefaultOutputPath(Path.Combine("folder", "data.csv")).ShouldBe(Path.Combine("folder", "data.masque.csv"));
     }
+
+    /// <summary>--fake turns on the fake copy; the fakes vault defaults to the Masque folder and can be set.</summary>
+    [Fact]
+    public void TryParse_Fake_IsRead()
+    {
+        CliOptions.TryParse(["data.csv", "--fake"], out var defaults, out _).ShouldBeTrue();
+        CliOptions.TryParse(["data.csv", "--fake", "--fakes", "f.db"], out var custom, out _).ShouldBeTrue();
+
+        defaults!.Fake.ShouldBeTrue();
+        defaults.FakesPath.ShouldBe(MasquePaths.DefaultFakes);
+        custom!.FakesPath.ShouldBe("f.db");
+    }
 }

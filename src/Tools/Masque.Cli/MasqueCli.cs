@@ -2,6 +2,9 @@ using System.Text.Json;
 using Masque.Core;
 using Masque.Core.Config;
 using Masque.Core.Detection;
+using Masque.Core.Fakes;
+using Masque.Core.Policy;
+using Masque.Core.Tables;
 using Masque.Csv;
 using Masque.Vault;
 
@@ -44,7 +47,7 @@ public static class MasqueCli
             return Mask(options!, output, keyProtector);
         }
         catch (Exception exception) when (exception is CsvTableException or VaultAccessException or PlatformNotSupportedException
-            or TokenSpaceExhaustedException or IOException or UnauthorizedAccessException or JsonException)
+            or TokenSpaceExhaustedException or TableFileException or IOException or UnauthorizedAccessException or JsonException)
         {
             // These messages are written to name files, rows and causes, never data.
             error.WriteLine($"Error: {exception.Message}");
@@ -98,6 +101,11 @@ public static class MasqueCli
             output.WriteLine("Config saved as reviewed (reviewedByPerson: true); files with these columns run without stopping from now on.");
         }
 
+        if (options.Fake)
+        {
+            return WriteFakeCopy(options, config, output, keyProtector);
+        }
+
         var outputPath = options.OutputPath ?? CliOptions.DefaultOutputPath(options.InputPath);
         var categories = sample.Headers.Select(config.CategoryFor).ToList();
 
@@ -106,6 +114,33 @@ public static class MasqueCli
         var rows = CsvTable.Mask(options.InputPath, outputPath, categories, tokenizer);
 
         output.WriteLine($"Masked {rows} rows: {outputPath}");
+        return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Writes the fake copy. With no policy on the command line, every type any privacy standard masks is faked (fail
+    /// closed). The token vault is opened too, so no fake can ever equal a token.
+    /// </summary>
+    private static int WriteFakeCopy(CliOptions options, MaskConfig config, TextWriter output, IKeyProtector? keyProtector)
+    {
+        var protector = keyProtector ?? KeyProtectors.ForCurrentPlatform();
+        var file = CsvFile.Open(options.InputPath);
+        var columnTypes = file.Tables.Select(table => (IReadOnlyList<SensitiveDataType>)[.. table.Headers.Select(config.CategoryFor)]).ToList();
+        var copyPath = options.OutputPath ?? FakeCopyWriter.DefaultCopyPath(options.InputPath);
+
+        using var tokenVault = SqliteTokenVault.Open(options.VaultPath, protector);
+        using var fakesVault = SqliteTokenVault.Open(options.FakesPath ?? MasquePaths.DefaultFakes, protector);
+        var maker = FakeMaker.CreateDefault(fakesVault, tokenVault, CryptoRandomSource.Shared, TimeProvider.System);
+        var result = new FakeCopyWriter(maker, ColumnClassifier.Default).Write(file, columnTypes, MaskingRequirements.Strictest, copyPath);
+
+        var counts = result.FakedCellCounts.OrderBy(entry => entry.Key.ToString(), StringComparer.Ordinal).Select(entry => $"{entry.Key} {entry.Value}");
+        output.WriteLine($"Wrote a fake copy of {result.RowCount} rows: {result.CopyPath}");
+        output.WriteLine(result.FakedCellCounts.Count == 0 ? "No value needed faking." : $"Faked: {string.Join(", ", counts)}.");
+        if (result.StrayValuesFaked > 0)
+        {
+            output.WriteLine($"{result.StrayValuesFaked} values in kept columns looked sensitive and became sample text.");
+        }
+
         return ExitCodes.Success;
     }
 

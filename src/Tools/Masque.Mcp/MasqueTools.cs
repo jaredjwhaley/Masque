@@ -86,6 +86,30 @@ public sealed class MasqueTools(MasqueToolService service)
         string? saveAs = null) =>
         ToResult(service.Execute(source, sql, saveAs));
 
+    /// <summary>Writes a fake copy of one CSV or Excel file beside it.</summary>
+    /// <param name="source">A CSV or Excel file, or a named source that is one.</param>
+    /// <param name="copyName">Optional name for the copy.</param>
+    /// <returns>The tool result.</returns>
+    [McpServerTool(Name = "masque_fake_copy", Title = "Write a fake copy of a file (Masque)", ReadOnly = false, Destructive = false,
+        Idempotent = false, OpenWorld = false)]
+    [Description("""
+        Writes a copy of one CSV or Excel file, beside it, in which every value the privacy standards require masked
+        (names, SSNs, phones, emails, addresses, birth dates, ...) is replaced by a realistic fake that passes format
+        checks, and every other value (amounts, codes, pay dates) is copied as it is. Use it to make test or UAT files
+        from real ones. The same real value always gets the same fake, in every file and every week, so joins and
+        repeat runs still line up. Fakes are never real-world values (SSNs start with 9, phones are 555-01xx, emails end
+        in .invalid), and they are not tokens.
+        The source file is never changed, and the copy never overwrites a file. The default name is <name>.fake<ext>.
+        The file's columns must have been reviewed (as for masque_query). Returns the copy's path and counts, never data.
+        Confirm the file and copy name with the user before calling this tool.
+        """)]
+    public CallToolResult FakeCopy(
+        [Description("A full path to one .csv, .tsv, .xlsx or .xlsm file, or a named source that is one. Not a database or folder.")]
+        string source,
+        [Description("Optional: the copy's file name (for example \"payroll-uat.csv\") or full path in the source's folder; it must keep the source's extension and not exist yet. Leave out for <name>.fake<ext>.")]
+        string? copyName = null) =>
+        ToResult(service.FakeCopy(source, copyName));
+
     private static CallToolResult ToResult(ToolReply reply) => new()
     {
         Content = [new TextContentBlock { Text = reply.Text }],

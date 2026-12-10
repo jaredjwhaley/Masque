@@ -40,6 +40,13 @@ public sealed class MasqueOptions
     /// <summary>The encrypted vault file opened when <see cref="Vault"/> is null. Defaults to <see cref="MasquePaths.DefaultVault"/>.</summary>
     public string? VaultPath { get; set; }
 
+    /// <summary>
+    /// The encrypted file that remembers the fakes made for fake copies, so the same real value always gets the same
+    /// fake. Kept apart from the token vault, so a fake can never be traced to a token. Opened only when a fake copy is
+    /// made. Defaults to <see cref="MasquePaths.DefaultFakes"/>.
+    /// </summary>
+    public string? FakesVaultPath { get; set; }
+
     /// <summary>Protects the vault's key when <see cref="Vault"/> is null. Defaults to the current platform's protector.</summary>
     public IKeyProtector? KeyProtector { get; set; }
 
@@ -72,7 +79,15 @@ public sealed class MasqueOptions
             return (Vault, null);
         }
 
-        var path = VaultPath ?? MasquePaths.DefaultVault;
+        return OpenEncryptedVault(VaultPath ?? MasquePaths.DefaultVault);
+    }
+
+    /// <summary>Opens the fakes vault, with a cache in front; the second item is what to dispose to close it.</summary>
+    internal (ITokenVault Vault, IDisposable Owned) OpenFakesVault() => OpenEncryptedVault(FakesVaultPath ?? MasquePaths.DefaultFakes);
+
+    /// <summary>Opens an encrypted vault file (creating its folder), with an in-memory cache in front of it.</summary>
+    private (ITokenVault Vault, IDisposable Owned) OpenEncryptedVault(string path)
+    {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
         {

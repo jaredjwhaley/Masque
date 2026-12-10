@@ -791,4 +791,99 @@ public sealed class MasqueToolServiceTests : IDisposable
         reply.IsError.ShouldBeTrue();
         ShouldHoldNoRealValues(reply);
     }
+
+    /// <summary>
+    /// A fake copy of a reviewed CSV: the copy sits beside the source as people.fake.csv with every sensitive value
+    /// replaced by a fake and the pay amounts kept; the source is unchanged; the reply gives the copy's name and
+    /// counts, never a value. No write permission is needed, since the source is never changed.
+    /// </summary>
+    [Fact]
+    public void FakeCopy_ReviewedFile_WritesTheCopyAndRepliesWithCountsOnly()
+    {
+        var path = PeopleCsv();
+        var before = File.ReadAllText(path);
+        Reviewed(_service, path);
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("people.fake.csv");
+        reply.Text.ShouldContain("2 rows");
+        ShouldHoldNoRealValues(reply);
+        File.ReadAllText(path).ShouldBe(before);
+        var copy = File.ReadAllText(Path.Combine(_data, "people.fake.csv"));
+        foreach (var realValue in RealValues)
+        {
+            copy.ShouldNotContain(realValue, Case.Insensitive);
+        }
+
+        copy.ShouldContain("\"1,234.56\"");
+        copy.ShouldContain("980.00");
+    }
+
+    /// <summary>The fakes live in their own vault file, never in the token vault.</summary>
+    [Fact]
+    public void FakeCopy_KeepsFakesInTheirOwnVault()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+
+        _service.FakeCopy(path);
+
+        File.Exists(Path.Combine(_folder, "fakes.db")).ShouldBeTrue();
+    }
+
+    /// <summary>A file whose config no person has reviewed gets the review prompt and no copy.</summary>
+    [Fact]
+    public void FakeCopy_UnreviewedFile_AsksForReviewAndWritesNothing()
+    {
+        var path = PeopleCsv();
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("No copy written");
+        ShouldHoldNoRealValues(reply);
+        File.Exists(Path.Combine(_data, "people.fake.csv")).ShouldBeFalse();
+    }
+
+    /// <summary>A copy that already exists is never overwritten.</summary>
+    [Fact]
+    public void FakeCopy_CopyExists_IsRefused()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+        _service.FakeCopy(path);
+        var firstCopy = File.ReadAllText(Path.Combine(_data, "people.fake.csv"));
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeTrue();
+        File.ReadAllText(Path.Combine(_data, "people.fake.csv")).ShouldBe(firstCopy);
+    }
+
+    /// <summary>The copy's name can be chosen; it must keep the source's extension.</summary>
+    [Fact]
+    public void FakeCopy_NamedCopy_UsesTheName()
+    {
+        var path = PeopleCsv();
+        Reviewed(_service, path);
+
+        var reply = _service.FakeCopy(path, "people-uat.csv");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        File.Exists(Path.Combine(_data, "people-uat.csv")).ShouldBeTrue();
+    }
+
+    /// <summary>Databases and folders are refused: a fake copy is of one CSV or Excel file.</summary>
+    [Fact]
+    public void FakeCopy_DatabaseSource_IsRefused()
+    {
+        ClinicSource();
+
+        var reply = _service.FakeCopy("clinic");
+
+        reply.IsError.ShouldBeTrue();
+        ShouldHoldNoRealValues(reply);
+    }
 }
