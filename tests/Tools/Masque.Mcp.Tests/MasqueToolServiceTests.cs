@@ -121,10 +121,13 @@ public sealed class MasqueToolServiceTests : IDisposable
         return path;
     }
 
-    /// <summary>Checks a reply holds none of the payroll workbook's values, the old pay date included.</summary>
+    /// <summary>
+    /// Checks a reply holds none of the payroll workbook's personal values. Pay dates are left out: they pass through
+    /// as non-personal dates, and a query may show them.
+    /// </summary>
     private static void ShouldHoldNoPayrollValues(ToolReply reply)
     {
-        foreach (var value in new[] { PayrollName, PayrollSsn, "Bo Yen", "900-22-2222", "2026-11-20", "11/20/2026" })
+        foreach (var value in new[] { PayrollName, PayrollSsn, "Bo Yen", "900-22-2222" })
         {
             reply.Text.ShouldNotContain(value, Case.Insensitive);
         }
@@ -556,8 +559,8 @@ public sealed class MasqueToolServiceTests : IDisposable
     }
 
     /// <summary>
-    /// The weekly payroll job end to end: PayDate is masked when read, yet an UPDATE may set it to a date the
-    /// assistant supplies; with saveAs the change goes to a new workbook beside the source, which is left byte for
+    /// The weekly payroll job end to end: PayDate passes through as a non-personal date, and an UPDATE may set it to
+    /// a date the assistant supplies; with saveAs the change goes to a new workbook beside the source, which is left byte for
     /// byte as it was. The reply gives the row count and the copy's name, and no value from the file.
     /// </summary>
     [Fact]
@@ -567,7 +570,9 @@ public sealed class MasqueToolServiceTests : IDisposable
         var before = File.ReadAllBytes(path);
         using var service = ServiceWithPolicy(AssistantCanWrite);
         Reviewed(service, path);
-        ShouldHoldNoPayrollValues(service.Query(path, "SELECT PayDate FROM Export", 5));
+        var payDateQuery = service.Query(path, "SELECT EmployeeName, Ssn, PayDate FROM Export", 5);
+        ShouldHoldNoPayrollValues(payDateQuery);
+        payDateQuery.Text.ShouldContain("2026-11-20");
 
         var reply = service.Execute(path, "UPDATE Export SET PayDate = '2026-11-27'", saveAs: "export-2026-11-27.xlsx");
 
