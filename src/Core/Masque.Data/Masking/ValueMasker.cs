@@ -131,38 +131,8 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
     }
 
     /// <summary>Whether a value in a column reviewed as not sensitive must be masked anyway.</summary>
-    private bool NeedsMasking(ColumnMasking masking, string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        // A non-personal date would trip the Date detector's shape check below, so it is judged by its own shape: a
-        // value that is a date can't also be an SSN, email or name; anything else fails closed.
-        if (masking.Type == SensitiveDataType.NonPersonalDate)
-        {
-            return !DateDetector.IsDate(text);
-        }
-
-        if (classifier.LooksLikeSensitiveValue(text, masking.EffectiveRequirements))
-        {
-            return true;
-        }
-
-        // Each kept type re-checks that the value still looks like that type; anything else fails closed.
-        return masking.Type switch
-        {
-            SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([text]),
-            SensitiveDataType.Code => !CodeDetector.IsCodeValue(text),
-            SensitiveDataType.State => !StateDetector.IsStateOrTerritory(text),
-            SensitiveDataType.Country => !CountryDetector.IsCountry(text),
-            SensitiveDataType.Year or SensitiveDataType.BirthYear => !YearDetector.IsYear(text),
-            SensitiveDataType.DiagnosisCode => !DiagnosisCodeDetector.IsDiagnosisCode(text),
-            SensitiveDataType.Age => !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _),
-            _ => false,
-        };
-    }
+    private bool NeedsMasking(ColumnMasking masking, string? text) =>
+        classifier.KeptValueNeedsMasking(masking.Type, text, masking.EffectiveRequirements);
 
     private static bool IsNumber(object value) =>
         value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;

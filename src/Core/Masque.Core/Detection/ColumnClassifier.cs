@@ -1,3 +1,4 @@
+using System.Globalization;
 using Masque.Core.Policy;
 
 namespace Masque.Core.Detection;
@@ -135,6 +136,49 @@ public sealed class ColumnClassifier
         ArgumentNullException.ThrowIfNull(requirements);
         return !string.IsNullOrWhiteSpace(value)
             && _detectors.Any(detector => requirements.Masks(detector.Type) && detector.MatchesValue(value));
+    }
+
+    /// <summary>
+    /// Whether a value in a column whose type is kept (shown or copied as it is) must be masked anyway: it looks like
+    /// a sensitive type (a stray SSN in a code column), or it no longer looks like the kept type. Fail closed.
+    /// </summary>
+    /// <param name="keptType">The column's reviewed type, one the standards let stay.</param>
+    /// <param name="value">One value; null and blank never need masking.</param>
+    /// <param name="requirements">What the caller's standards require masked.</param>
+    /// <returns><see langword="true"/> when the value must be masked.</returns>
+    public bool KeptValueNeedsMasking(SensitiveDataType keptType, string? value, MaskingRequirements requirements)
+    {
+        ArgumentNullException.ThrowIfNull(requirements);
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        // A non-personal date would trip the Date detector's shape check below, so it is judged by its own shape: a
+        // value that is a date can't also be an SSN, email or name; anything else fails closed.
+        if (keptType == SensitiveDataType.NonPersonalDate)
+        {
+            return !DateDetector.IsDate(value);
+        }
+
+        if (LooksLikeSensitiveValue(value, requirements))
+        {
+            return true;
+        }
+
+        // Each kept type re-checks that the value still looks like that type; anything else fails closed.
+        return keptType switch
+        {
+            SensitiveDataType.Money => !MoneyDetector.LooksLikeMoney([value]),
+            SensitiveDataType.Code => !CodeDetector.IsCodeValue(value),
+            SensitiveDataType.State => !StateDetector.IsStateOrTerritory(value),
+            SensitiveDataType.Country => !CountryDetector.IsCountry(value),
+            SensitiveDataType.Year or SensitiveDataType.BirthYear => !YearDetector.IsYear(value),
+            SensitiveDataType.DiagnosisCode => !DiagnosisCodeDetector.IsDiagnosisCode(value),
+            SensitiveDataType.Age => !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _),
+            _ => false,
+        };
     }
 
     private static void AddIfPresent(List<ColumnVote> votes, ColumnVote? vote)
