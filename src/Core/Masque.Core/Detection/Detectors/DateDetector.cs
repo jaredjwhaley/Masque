@@ -9,6 +9,11 @@ public sealed partial class DateDetector() : SensitiveDataDetector(
     valueShape: Shape(),
     shapeDescription: "dates")
 {
+    /// <summary>Whether a value has a date's shape (ISO or month/day/year, optionally with a time).</summary>
+    /// <param name="value">One value.</param>
+    /// <returns><see langword="true"/> for a date.</returns>
+    public static bool IsDate(string? value) => !string.IsNullOrWhiteSpace(value) && Shape().IsMatch(value.Trim());
+
     [GeneratedRegex(@"^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4})([ T]\d{1,2}:\d{2}(:\d{2})?.*)?$")]
     private static partial Regex Shape();
 }

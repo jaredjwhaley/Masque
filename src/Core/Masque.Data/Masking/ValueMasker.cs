@@ -138,6 +138,13 @@ internal sealed class ValueMasker(Tokenizer tokenizer, ITokenVault vault, Column
             return false;
         }
 
+        // A non-personal date would trip the Date detector's shape check below, so it is judged by its own shape: a
+        // value that is a date can't also be an SSN, email or name; anything else fails closed.
+        if (masking.Type == SensitiveDataType.NonPersonalDate)
+        {
+            return !DateDetector.IsDate(text);
+        }
+
         if (classifier.LooksLikeSensitiveValue(text, masking.EffectiveRequirements))
         {
             return true;

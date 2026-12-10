@@ -189,13 +189,13 @@ public class ColumnClassifierTests
         _classifier.LooksLikeSensitiveValue(value).ShouldBe(expected);
     }
 
-    /// <summary>Only Safe, Money, Code, State, Country and Year are not sensitive.</summary>
+    /// <summary>Only Safe, Money, Code, State, Country, Year and NonPersonalDate are not sensitive.</summary>
     [Fact]
     public void IsSensitive_OnlyPassThroughTypesAreNot()
     {
         Enum.GetValues<SensitiveDataType>().Where(t => !t.IsSensitive()).ShouldBe(
             [SensitiveDataType.Safe, SensitiveDataType.Money, SensitiveDataType.Code, SensitiveDataType.State,
-                SensitiveDataType.Country, SensitiveDataType.Year],
+                SensitiveDataType.Country, SensitiveDataType.Year, SensitiveDataType.NonPersonalDate],
             ignoreOrder: true);
     }
 

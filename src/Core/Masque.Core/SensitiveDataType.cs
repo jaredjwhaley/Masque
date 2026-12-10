@@ -93,6 +93,14 @@ public enum SensitiveDataType
     Year,
 
     /// <summary>
+    /// A date about a business event rather than a person: a pay date, a pay period's start or end, a run or
+    /// processing date. Not sensitive: Safe Harbor removes only dates directly related to an individual. Dates about a
+    /// person (hire, termination, service, admission) are <see cref="Date"/>, and a birth date is
+    /// <see cref="DateOfBirth"/>.
+    /// </summary>
+    NonPersonalDate,
+
+    /// <summary>
     /// A year of birth on its own. Safe Harbor keeps it unless it points to an age over 89; those years are grouped
     /// ("1936 or earlier"), the same way <see cref="Age"/> groups ages as "90+".
     /// </summary>

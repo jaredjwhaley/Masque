@@ -18,9 +18,15 @@ public sealed class ColumnClassifier
         SensitiveDataType.VehicleId, SensitiveDataType.SpecialCategory, SensitiveDataType.DiagnosisCode, SensitiveDataType.StreetAddress,
         SensitiveDataType.AddressUnit, SensitiveDataType.City, SensitiveDataType.County, SensitiveDataType.Zip,
         SensitiveDataType.Address, SensitiveDataType.Identifier, SensitiveDataType.BirthYear, SensitiveDataType.Age, SensitiveDataType.Date,
-        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.State, SensitiveDataType.Country,
+        SensitiveDataType.FreeText, SensitiveDataType.Year, SensitiveDataType.NonPersonalDate, SensitiveDataType.State, SensitiveDataType.Country,
         SensitiveDataType.Code, SensitiveDataType.Money, SensitiveDataType.Safe,
     ];
+
+    /// <summary>A refined type and the general type whose vote it replaces when both vote.</summary>
+    private static readonly Dictionary<SensitiveDataType, SensitiveDataType> Refinements = new()
+    {
+        [SensitiveDataType.NonPersonalDate] = SensitiveDataType.Date,
+    };
 
     private readonly IReadOnlyList<ISensitiveDataDetector> _detectors;
 
@@ -47,7 +53,7 @@ public sealed class ColumnClassifier
         new ZipDetector(), new AddressDetector(), new StreetAddressDetector(), new AddressUnitDetector(),
         new CityDetector(), new CountyDetector(), new StateDetector(), new CountryDetector(), new IdentifierDetector(),
         new CreditCardDetector(), new IpAddressDetector(), new UrlDetector(), new VehicleIdDetector(),
-        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new DateDetector(), new MoneyDetector(),
+        new SpecialCategoryDetector(), new DiagnosisCodeDetector(), new BirthYearDetector(), new AgeDetector(), new YearDetector(), new NonPersonalDateDetector(), new DateDetector(), new MoneyDetector(),
         new CodeDetector(),
     ];
 
@@ -85,7 +91,7 @@ public sealed class ColumnClassifier
                 DetectionConfidence.Low);
         }
 
-        var remainingVotes = WithoutGroupsThatHaveAPart(candidateVotes).ToList();
+        var remainingVotes = WithoutRefinedVotes(WithoutGroupsThatHaveAPart(candidateVotes).ToList()).ToList();
         var winningVote = remainingVotes.OrderBy(v => Rank(v.Category)).First();
         return new ColumnPlan(index, header, winningVote.Category, winningVote.Reason, ConfidenceOf(strongVotes.Count > 0, remainingVotes));
     }
@@ -153,6 +159,21 @@ public sealed class ColumnClassifier
             .ToHashSet();
 
         return votes.Where(vote => !groupsWithAPartVoting.Contains(vote.Category));
+    }
+
+    /// <summary>
+    /// Drops the vote of a general type when a refinement of it also voted: a pay-date header names the column more
+    /// precisely than the word "date", so it is a <see cref="SensitiveDataType.NonPersonalDate"/>. The refinement's
+    /// own detector already refused headers that tie the date to a person.
+    /// </summary>
+    private static IEnumerable<ColumnVote> WithoutRefinedVotes(IReadOnlyList<ColumnVote> votes)
+    {
+        var refinedTypes = votes
+            .Where(vote => Refinements.ContainsKey(vote.Category))
+            .Select(vote => Refinements[vote.Category])
+            .ToHashSet();
+
+        return votes.Where(vote => !refinedTypes.Contains(vote.Category));
     }
 
     private static int Rank(SensitiveDataType type)
