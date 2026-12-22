@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>SQL Server query source for Masque: runs read-only queries in a rolled-back transaction and reports column lineage.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Masque.Core\Masque.Core.csproj" />
+    <ProjectReference Include="..\..\Core\Masque.Data\Masque.Data.csproj" />
+  </ItemGroup>
+
+</Project>

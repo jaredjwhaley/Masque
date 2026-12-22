@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>ADO.NET decorators that mask PII and PHI in query results: wrap a DbConnection (or register Masque with DI) and every query, including Dapper's, comes back with sensitive columns tokenized.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Masque.Core\Masque.Core.csproj" />
+    <ProjectReference Include="..\Masque.Vault\Masque.Vault.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Masque.Data.Tests" />
+    <InternalsVisibleTo Include="Masque.EntityFrameworkCore" />
+  </ItemGroup>
+
+</Project>
