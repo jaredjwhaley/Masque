@@ -67,4 +67,18 @@ public sealed class InMemoryTokenVault : ITokenVault
     /// <inheritdoc />
     public IReadOnlyCollection<string> GetSpellings(SensitiveDataType category, string token) =>
         _spellingsByToken.TryGetValue((category, token), out var spellings) ? [.. spellings] : [];
+
+    /// <inheritdoc />
+    /// <remarks>Nothing is written to disk, so there is nothing to group.</remarks>
+    public IDisposable BeginBatch() => NoBatch.Instance;
+
+    /// <summary>A batch that does nothing.</summary>
+    private sealed class NoBatch : IDisposable
+    {
+        public static readonly NoBatch Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
 }

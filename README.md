@@ -63,7 +63,7 @@ A masked copy holds tokens, which are built to be recognized (`[ADDRESS-1A2B3C4D
 
 - Every value the privacy standards require masked becomes a realistic fake: names from the Census lists, `9xx` SSNs, phones in the fictional `555-0100` to `555-0199` block under a real area code, `first.last@example.invalid` emails, Luhn-valid card numbers starting with 0, VINs with a valid check digit, and streets, cities and counties from made-up and public lists. Birth dates and other personal dates keep the year and get a new month and day. ZIP codes keep their first three digits (`000` for small areas), and ages of 90 and over become `90`. A whole address is split into its parts, each faked on its own, with the state kept.
 - Everything else is copied exactly: amounts, codes, pay dates. A value in a kept column that looks sensitive (an SSN in a code column) is replaced by sample text anyway. In Excel, numbers stay numbers and dates stay dates.
-- The same real value always gets the same fake, in every file and every week, so joins between copies and repeat runs line up. The fakes are kept in their own encrypted vault (`fakes.db`), apart from the tokens, so no fake can be traced to a token. A fake is never equal to a token either, so Masque's write path can't turn one back into real data.
+- The same real value always gets the same fake, in every file and every week, so joins between copies and repeat runs line up. Two people may share a fake name, as real people do, so join on an ID and never on a name alone. The fakes are kept in their own encrypted vault (`fakes.db`), apart from the tokens, so no fake can be traced to a token. A fake is never equal to a token either, so Masque's write path can't turn one back into real data.
 - The source is never changed and an existing copy is never overwritten. The file's config must be reviewed first, as for a masked copy. Only the copy's path and counts are printed.
 
 The CLI fakes every type any standard masks. The MCP tool follows the policy's standards for the `assistant` caller, but not its raw grants: those decide what one person sees, and a copy is made for other people and systems. The tool needs no write permission, since it never changes the source; keep it behind the approval prompt like `masque_execute`.
@@ -141,6 +141,15 @@ Each table shape (its set of column headers) gets a config file in the configs f
 
 Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, years (`Year`), dates that aren't about a person such as pay, check and period dates (`NonPersonalDate`, found by header; hire, birth and service dates stay `Date`), short codes, money, and ages up to 89 (`Age`; 90 and over become `90+`). Race, ethnicity, religion and similar GDPR special categories are masked (`SpecialCategory`). Card numbers (Luhn check), VINs (check digit), IP addresses and URLs are recognized by their values; person names and US cities by public-domain Census lists.
 
+### Files without a header row
+
+Column names are shown freely, so a first row that is really data must never be taken for headers. Masque asks when any first-row cell looks like a name, place, address, number, ID or other personal data, or appears again further down its column, or when it recognizes none of the names. The row is then neither shown nor saved: columns appear as `Column1`, `Column2` and so on, and the config has a question only you should answer. Look at the file yourself, then set `firstRow`:
+
+- `"Data"`: there is no header row. The first row is masked and counted like any other, and saved, masked and fake copies have no header row either. Check the categories and set `reviewedByPerson` as usual. A column can't be added to such a file.
+- `"Headers"`: the names are real headers. Masque shows them and proposes their config for the usual review.
+
+"Data" also covers later files in the same folder whose name differs only in its digits (such as a date) and whose columns have the same number and detected types; anything else is asked about again. Headers you have already reviewed are never questioned. The check isn't perfect: a first row passes if one value reads like a header and nothing else stands out, so look at the column names when you review.
+
 ## Query tables through an assistant
 
 `masque-mcp` is an MCP (Model Context Protocol) server: a local program an AI assistant calls as a tool. It runs every call through the same gate as the libraries, as the caller `assistant`.
@@ -149,7 +158,7 @@ Values HIPAA Safe Harbor lets stay pass through unmasked: states, countries, yea
 | --- | --- |
 | `masque_describe(source)` | Lists tables, columns and each column's category. No values. Proposes a config for any new table shape. |
 | `masque_query(source, sql, maxRows, allowTypes)` | Runs one `SELECT` (or `WITH ... SELECT`) and returns the rows masked. `allowTypes` can narrow, never widen, what the policy shows raw. At most 1,000 rows. |
-| `masque_execute(source, sql, saveAs?)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup, or with `saveAs` to a new file beside a single source file, which is then left unchanged. Returns a row count and the files saved, never data. |
+| `masque_execute(source, sql, saveAs?)` | Runs one `INSERT`, `UPDATE` or `DELETE` on any source, or [adds a column](#adding-a-column) to a CSV or Excel file, if the policy lets the assistant write. CSV and Excel changes are saved to the file with a backup, or with `saveAs` to a new file beside a single source file, which is then left unchanged. Returns a row count and the files saved, never data. |
 
 | `masque_fake_copy(source, copyName?)` | Writes a [fake copy](#fake-copies) of one reviewed CSV or Excel file beside it (`<name>.fake.<ext>` by default). Returns the copy's path and counts per type, never data. |
 
@@ -164,6 +173,19 @@ A **source** is a CSV/TSV file, an Excel workbook (each sheet is a table), a SQL
     "drops":  { "type": "file",      "path": "C:\\data\\drops" } } }
 ```
 
+### Adding a column
+
+`masque_execute` can add a column at the end of a CSV or Excel table, holding one value in every data row:
+
+```sql
+ALTER TABLE Sheet1 ADD COLUMN PayDate DEFAULT '2026-12-25'
+```
+
+- The value is one quoted text, a number or `NULL` (the header alone). No expressions, no copying from other columns, and no tokens. In Excel, `yyyy-MM-dd` text becomes a true date.
+- The table's config must already be reviewed, and the policy must let the caller write. Without `saveAs`, the previous version is kept beside the file.
+- A new column means new headers, so the saved file needs its own reviewed config. Masque proposes one with the reviewed categories carried over and the new column marked `NEW, please check`. It is never marked reviewed for you.
+- Refused, with nothing saved: a header the table already has (capitals, spaces and punctuation don't count), and Excel sheets with formulas anywhere in the workbook, charts, pivot tables, *Format as Table*, or anything in or right beside the new column.
+
 CSV and Excel tables are loaded into a private in-memory SQLite database for each call, so one SQL dialect covers every file type. `masque_query` gets a read-only copy. `masque_execute` runs the write on a writable copy, works out which cells and rows changed, and saves just those changes back to each file it touched, keeping the previous version beside it as `<name>.<date-time>.masque-backup.<ext>` (the data file's own extension, so tools that protect data files by extension protect backups too; folder scans skip them). With `saveAs`, the changes go to a new file in the same folder as the source instead: it must not exist yet and keeps the source's extension, the source is not touched, and no backup is made. The same-folder rule keeps the copy as protected as the source. An ISO date (`2026-11-27`) written into an Excel date column is stored as a date in that column's format. Saving is refused, leaving the file as it was, when the file changed on disk since it was read, is open in another program, or can't be saved safely (see the limits below).
 
 **Register it with Claude Code** (build first: `dotnet build src/Tools/Masque.Mcp -c Release`):
@@ -176,7 +198,7 @@ Set `MASQUE_HOME` to the same folder for the `masque` CLI too (a user environmen
 
 ## How a query is checked and masked
 
-1. **Check.** The SQL is parsed before it runs. Masque accepts one `SELECT`, `INSERT`, `UPDATE` or `DELETE` (optionally after `WITH`), and refuses schema changes, procedures, `ATTACH`, `SELECT INTO`, set operators (`UNION` and the like) and `OUTPUT`/`RETURNING`. On a masked column it refuses anything that would reveal the value: sorting, `LIKE`, ranges, functions other than `COUNT`, arithmetic, comparison with an unmasked column, setting it to anything but a single supplied value, and copying into another table or column.
+1. **Check.** The SQL is parsed before it runs. Masque accepts one `SELECT`, `INSERT`, `UPDATE` or `DELETE` (optionally after `WITH`), or the one `ALTER TABLE` form that [adds a column](#adding-a-column) to a file, and refuses other schema changes, procedures, `ATTACH`, `SELECT INTO`, set operators (`UNION` and the like) and `OUTPUT`/`RETURNING`. On a masked column it refuses anything that would reveal the value: sorting, `LIKE`, ranges, functions other than `COUNT`, arithmetic, comparison with an unmasked column, setting it to anything but a single supplied value, and copying into another table or column.
 2. **Token filters.** A token compared with a masked column (`WHERE Ssn = '912-34-5678'`, as text or as a parameter) is swapped for the real value before the query runs, in every spelling Masque has seen it stored (`123-45-6789`, `123 45 6789`), so lookups and joins across sources line up.
 3. **Run.** The database's own guard backs up the check: on SQLite, an authorizer refuses schema changes, `ATTACH` and any write Masque didn't allow. On SQL Server, use a login with least privilege (`DENY UPDATE` on sensitive columns).
 4. **Mask.** The database reports, for each result column, the table column it came from (its *lineage*). That column's reviewed category decides the masking, so renaming a column in the query (`SELECT SSN AS x`) changes nothing. A computed column (an aggregate or expression) has no lineage: numbers are shown and text is masked. A readable column whose values look sensitive (an SSN in a "Status" column) is masked anyway.

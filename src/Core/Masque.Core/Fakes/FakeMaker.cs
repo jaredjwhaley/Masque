@@ -109,6 +109,13 @@ public sealed class FakeMaker
         new FreeTextFakeRule(),
     ];
 
+    /// <summary>
+    /// Starts a batch, so new fakes are saved in groups instead of one by one. Dispose it before writing out anything
+    /// that holds the fakes.
+    /// </summary>
+    /// <returns>The batch; disposing it saves.</returns>
+    public IDisposable BeginBatch() => _fakeVault.BeginBatch();
+
     /// <summary>Returns the fake for a real value, creating and storing one the first time the value is seen.</summary>
     /// <param name="category">The value's type. Call only for types to be faked; kept types are the caller's call.</param>
     /// <param name="rawValue">The real value. Null, empty and whitespace-only values are returned unchanged.</param>
@@ -194,6 +201,11 @@ public sealed class FakeMaker
             seed = CreateSeed(rule.Category);
             _fakeVault.Add(rule.Category, normalized, seed);
         }
+        else if (!IsSeed(seed))
+        {
+            // Stored as a finished fake before this rule used seeds (names did); kept, so new copies match old ones.
+            return rule.Reshape(seed, rawValue);
+        }
 
         var seededRandom = new FakeRandom(seed);
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
@@ -207,6 +219,9 @@ public sealed class FakeMaker
 
         throw new TokenSpaceExhaustedException(rule.Category, MaxAttempts);
     }
+
+    /// <summary>Whether a stored entry is a seed (32 hexadecimal characters) rather than a finished fake.</summary>
+    private static bool IsSeed(string storedEntry) => storedEntry.Length == SeedLength && storedEntry.All(char.IsAsciiHexDigit);
 
     /// <summary>A random seed no other value of the type has (the vault keeps each stored entry unique).</summary>
     private string CreateSeed(SensitiveDataType category)

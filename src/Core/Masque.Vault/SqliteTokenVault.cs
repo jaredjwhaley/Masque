@@ -25,10 +25,24 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
     private readonly SqliteConnection _connection;
     private readonly VaultCrypto _crypto;
 
+    /// <summary>
+    /// The two lookups run once or more per cell, so their commands are kept: SQLite then parses each one once instead
+    /// of once per cell.
+    /// </summary>
+    private readonly SqliteCommand _findToken;
+    private readonly SqliteCommand _findValue;
+
+    /// <summary>Open batches (they nest), the transaction holding their unsaved writes, and how many it holds.</summary>
+    private int _openBatches;
+    private SqliteTransaction? _batchTransaction;
+    private int _unsavedWrites;
+
     private SqliteTokenVault(SqliteConnection connection, VaultCrypto crypto)
     {
         _connection = connection;
         _crypto = crypto;
+        _findToken = CreateLookup("SELECT token FROM tokens WHERE category = $category AND value_index = $key;", SqliteType.Blob);
+        _findValue = CreateLookup("SELECT 1 FROM tokens WHERE category = $category AND token = $key;", SqliteType.Text);
     }
 
     /// <summary>Opens a vault file, creating it (and its folder) with a new random key if it doesn't exist.</summary>
@@ -71,12 +85,7 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
     /// <inheritdoc />
     public bool TryGetToken(SensitiveDataType category, string normalizedValue, [NotNullWhen(true)] out string? token)
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT token FROM tokens WHERE category = $category AND value_index = $index;";
-        command.Parameters.AddWithValue("$category", category.ToString());
-        command.Parameters.AddWithValue("$index", _crypto.Index(category, normalizedValue));
-
-        token = command.ExecuteScalar() as string;
+        token = LookUp(_findToken, category, _crypto.Index(category, normalizedValue)) as string;
         return token is not null;
     }
 
@@ -102,12 +111,28 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
     /// <inheritdoc />
     public bool ContainsToken(SensitiveDataType category, string token)
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT 1 FROM tokens WHERE category = $category AND token = $token;";
-        command.Parameters.AddWithValue("$category", category.ToString());
-        command.Parameters.AddWithValue("$token", token);
+        ArgumentNullException.ThrowIfNull(token);
+        return LookUp(_findValue, category, token) is not null;
+    }
 
-        return command.ExecuteScalar() is not null;
+    /// <summary>Makes a lookup command with its two parameters, to be reused for every lookup.</summary>
+    private SqliteCommand CreateLookup(string commandText, SqliteType keyType)
+    {
+        var command = _connection.CreateCommand();
+        command.CommandText = commandText;
+        command.Parameters.Add("$category", SqliteType.Text);
+        command.Parameters.Add("$key", keyType);
+        return command;
+    }
+
+    /// <summary>Runs a kept lookup command and returns its first column, or null when nothing matched.</summary>
+    private object? LookUp(SqliteCommand lookup, SensitiveDataType category, object key)
+    {
+        // A kept command must be told about the open batch; one made by CreateCommand would join it on its own.
+        lookup.Transaction = _batchTransaction;
+        lookup.Parameters["$category"].Value = category.ToString();
+        lookup.Parameters["$key"].Value = key;
+        return lookup.ExecuteScalar();
     }
 
     /// <inheritdoc />
@@ -118,6 +143,7 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
 
         var index = _crypto.Index(category, normalizedValue);
 
+        BeforeWrite();
         using var command = _connection.CreateCommand();
         command.CommandText = """
             INSERT INTO tokens (category, value_index, value_cipher, token, created_utc)
@@ -138,6 +164,8 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
             // The table's two unique keys enforce the vault contract: one token per value, one value per token.
             throw new InvalidOperationException($"This {category} value already has a token, or the token is already assigned.", exception);
         }
+
+        AfterWrite();
     }
 
     /// <inheritdoc />
@@ -153,6 +181,7 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
 
         var index = _crypto.Index(category, $"{token}\u001F{spelling}");
 
+        BeforeWrite();
         using var command = _connection.CreateCommand();
         command.CommandText = """
             INSERT OR IGNORE INTO spellings (category, token, spelling_index, spelling_cipher)
@@ -169,6 +198,8 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
         {
             throw new InvalidOperationException($"This {category} token isn't in the vault, so it can't have spellings.");
         }
+
+        AfterWrite();
     }
 
     /// <inheritdoc />
@@ -189,11 +220,80 @@ public sealed class SqliteTokenVault : ITokenVault, IDisposable
         return spellings;
     }
 
+    /// <summary>Writes a batch saves together. Small enough that another process waits only a moment for the file.</summary>
+    public const int BatchSize = 1_000;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// On its own, every write waits for the disk to confirm it. A batch shares one SQLite transaction, and so one
+    /// wait, between up to <see cref="BatchSize"/> writes. The transaction starts at the first write, so a run that
+    /// finds every value already stored never locks the file.
+    /// </remarks>
+    public IDisposable BeginBatch()
+    {
+        _openBatches++;
+        return new Batch(this);
+    }
+
+    /// <summary>Inside a batch, starts a transaction for the coming write if none is open.</summary>
+    private void BeforeWrite()
+    {
+        if (_openBatches > 0)
+        {
+            // Commands made after this join the transaction on their own (SqliteConnection.CreateCommand).
+            _batchTransaction ??= _connection.BeginTransaction();
+        }
+    }
+
+    /// <summary>Counts a write and saves the batch once it is full.</summary>
+    private void AfterWrite()
+    {
+        if (_batchTransaction is not null && ++_unsavedWrites >= BatchSize)
+        {
+            SaveBatch();
+        }
+    }
+
+    /// <summary>Saves the batch's writes, if it has any. A failed save is undone, leaving the vault usable.</summary>
+    private void SaveBatch()
+    {
+        using var transaction = _batchTransaction;
+        _batchTransaction = null;
+        _unsavedWrites = 0;
+        transaction?.Commit();
+    }
+
+    /// <summary>Closes one batch; the outermost saves.</summary>
+    private void EndBatch()
+    {
+        if (--_openBatches == 0)
+        {
+            SaveBatch();
+        }
+    }
+
+    /// <summary>An open batch. Closing it twice does nothing.</summary>
+    private sealed class Batch(SqliteTokenVault vault) : IDisposable
+    {
+        private SqliteTokenVault? _vault = vault;
+
+        public void Dispose() => Interlocked.Exchange(ref _vault, null)?.EndBatch();
+    }
+
     /// <summary>Closes the file and wipes the vault's keys from memory.</summary>
     public void Dispose()
     {
-        _connection.Dispose();
-        _crypto.Dispose();
+        try
+        {
+            SaveBatch();
+        }
+        finally
+        {
+            _findToken.Dispose();
+            _findValue.Dispose();
+            _connection.Dispose();
+            _crypto.Dispose();
+        }
     }
 
     /// <summary>Test hook: reads every stored value index, as hex, straight from a closed vault file.</summary>

@@ -15,9 +15,27 @@ public sealed class CodeDetector() : SensitiveDataDetector(
     // Diagnosis codes look like any code but are health data, a type of their own (DiagnosisCodeDetector).
     headerExclusions: ["diagnosis", "dx", "icd", "icd9", "icd10", "diag"])
 {
+    /// <summary>
+    /// Headers of codes about the record itself: on/off flags and where a row came from, as
+    /// <see cref="HeaderText.Normalize"/> writes them. Only these exact headers count. A general rule such as "starts
+    /// with Is" would show health and other personal flags (IsPregnant, IsDisabled), so those stay masked.
+    /// </summary>
+    private static readonly HashSet<string> RecordCodeHeaders = new(StringComparer.Ordinal)
+    {
+        "active", "isactive", "deleted", "isdeleted", "enabled", "isenabled", "archived", "isarchived",
+        "iscurrent", "isdefault", "isprocessed",
+        "source", "datasource", "recordsource", "importsource", "sourcesystem",
+    };
+
     private const int MaxCodeLength = 20;
     private const int MinDistinctCodesAllowed = 10;
     private const int MaxUnrepeatedCodeLength = 2;
+
+    /// <inheritdoc />
+    public override ColumnVote? CheckHeader(string header) =>
+        header is not null && RecordCodeHeaders.Contains(HeaderText.Normalize(header))
+            ? new ColumnVote(Type, VoteStrength.Strong, $"header \"{header}\" is a code about the record")
+            : base.CheckHeader(header!);
 
     /// <inheritdoc />
     public override bool ValuesAllow(IReadOnlyList<string> values) => LooksLikeCode(values);

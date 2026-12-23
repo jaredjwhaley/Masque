@@ -11,6 +11,14 @@ public interface ITableFile
     /// <summary>The tables the file held when it was read, in file order.</summary>
     IReadOnlyList<TableData> Tables { get; }
 
+    /// <summary>The file's size and time when it was read.</summary>
+    FileStamp Stamp { get; }
+
+    /// <summary>The same file with some tables read as having no header row: their first row becomes data.</summary>
+    /// <param name="tableIndexes">Positions in <see cref="Tables"/> of the tables without a header row.</param>
+    /// <returns>The file, read that way. The file on disk is not touched.</returns>
+    ITableFile WithoutHeaderRow(IReadOnlySet<int> tableIndexes);
+
     /// <summary>
     /// Applies the changes to the file. Everything is checked before the file is touched; the file is then replaced
     /// in one step, with the previous version kept beside it as a backup.

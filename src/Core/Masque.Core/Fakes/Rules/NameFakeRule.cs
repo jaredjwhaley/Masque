@@ -1,4 +1,5 @@
 using Masque.Core.Detection;
+using Masque.Core.Rules;
 
 namespace Masque.Core.Fakes.Rules;
 
@@ -6,9 +7,10 @@ namespace Masque.Core.Fakes.Rules;
 /// Names become other names from the Census lists, keeping the real value's shape: the word count, middle initials,
 /// "Last, First" order and all-capitals or all-lowercase writing. A single word that is a known first name gets a first
 /// name, any other single word a surname, so a FirstName column still holds first names. Spellings in either order
-/// ("Pat Smith", "SMITH, PAT") share one fake.
+/// ("Pat Smith", "SMITH, PAT") share one fake. Names are built from a stored seed, so two people may share a fake
+/// name, as real people do: a name isn't a key, and unique fakes ran out near 5,000 names.
 /// </summary>
-public sealed class NameFakeRule() : FakeRule(SensitiveDataType.Name, FakeRuleKind.Stored)
+public sealed class NameFakeRule() : FakeRule(SensitiveDataType.Name, FakeRuleKind.Seeded)
 {
     /// <summary>Separates the surname from the given names in "Last, First" order.</summary>
     private const char SurnameSeparator = ',';
@@ -20,6 +22,21 @@ public sealed class NameFakeRule() : FakeRule(SensitiveDataType.Name, FakeRuleKi
     public override string CreateFake(string rawValue, IRandomSource random, int attempt)
     {
         var words = ParseName(rawValue).Words;
+        string fakeName;
+        do
+        {
+            fakeName = DrawName(words, random);
+        }
+        // Checked against every name token there could ever be, not the ones handed out so far: a check that depended
+        // on today's vault could change a seeded fake tomorrow.
+        while (NameRule.CouldBeToken(fakeName));
+
+        return Reshape(fakeName, rawValue);
+    }
+
+    /// <summary>Draws a name with the same word count, in "First Middle Last" order.</summary>
+    private static string DrawName(IReadOnlyList<string> words, IRandomSource random)
+    {
 
         if (words.Count == 1)
         {
@@ -27,7 +44,6 @@ public sealed class NameFakeRule() : FakeRule(SensitiveDataType.Name, FakeRuleKi
             return FakeLists.Pick(list, random);
         }
 
-        // Stored in "First Middle Last" order; Reshape puts it in each spelling's order.
         var fakeWords = new List<string> { FakeLists.Pick(FakeLists.FirstNames, random) };
         foreach (var middleWord in words.Skip(1).Take(words.Count - 2))
         {

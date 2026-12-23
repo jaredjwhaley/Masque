@@ -23,6 +23,17 @@ public static class SchemaFingerprint
         var canonical = string.Join('\n', headers.Select(HeaderText.Normalize).Order(StringComparer.Ordinal));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16];
     }
+
+    /// <summary>Whether configs treat two headers as the same column: only their letters and digits count, not case.</summary>
+    /// <param name="first">One header.</param>
+    /// <param name="second">The other header.</param>
+    /// <returns><see langword="true"/> when they are the same column.</returns>
+    public static bool IsSameHeader(string first, string second)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        return HeaderText.Normalize(first) == HeaderText.Normalize(second);
+    }
 }
 
 /// <summary>The saved decision for one column.</summary>
@@ -30,6 +41,19 @@ public static class SchemaFingerprint
 /// <param name="Category">The category to tokenize it as. People may edit this.</param>
 /// <param name="Reason">Why it was chosen; never quotes a value.</param>
 public sealed record ColumnRule(string Header, SensitiveDataType Category, string Reason);
+
+/// <summary>What a file's first row is, when Masque couldn't tell and asked. Only a person may answer.</summary>
+public enum FirstRowKind
+{
+    /// <summary>Nobody has answered yet, so the table can't be used.</summary>
+    Unanswered,
+
+    /// <summary>The first row holds column names.</summary>
+    Headers,
+
+    /// <summary>The first row is data like the rows below it; the file has no header row.</summary>
+    Data,
+}
 
 /// <summary>
 /// The saved categories for one file shape. It holds headers and categories only, never values, so it is safe
@@ -40,6 +64,20 @@ public sealed record ColumnRule(string Header, SensitiveDataType Category, strin
 /// <param name="Columns">One rule per column.</param>
 public sealed record MaskConfig(string Fingerprint, bool ReviewedByPerson, IReadOnlyList<ColumnRule> Columns)
 {
+    /// <summary>
+    /// What the first row is, when Masque had to ask; null when it never did. See <see cref="FirstRowReviewer"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FirstRowKind? FirstRow { get; init; }
+
+    /// <summary>The exact file the first-row question was asked about, so an answer isn't used for another one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FirstRowFile { get; init; }
+
+    /// <summary>Whether a person has settled everything Masque needs before it uses the table.</summary>
+    [JsonIgnore]
+    public bool IsReady => ReviewedByPerson && FirstRow != FirstRowKind.Unanswered;
+
     /// <summary>The category for a header, matched the same way as the fingerprint. Unknown headers fail closed.</summary>
     /// <param name="header">A column header.</param>
     /// <returns>The saved category, or <see cref="SensitiveDataType.FreeText"/> when the header isn't in the config.</returns>

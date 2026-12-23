@@ -95,9 +95,10 @@ public static class CsvTable
     /// <param name="outputPath">Where to write the masked copy. Must differ from the input.</param>
     /// <param name="categories">One category per column, in column order.</param>
     /// <param name="tokenizer">Turns values into tokens.</param>
+    /// <param name="hasHeaderRow">Whether the first row is column names; if not, it is masked and counted like the others.</param>
     /// <returns>The number of data rows written.</returns>
     /// <exception cref="CsvTableException">The file is empty or badly quoted.</exception>
-    public static int Mask(string inputPath, string outputPath, IReadOnlyList<SensitiveDataType> categories, Tokenizer tokenizer)
+    public static int Mask(string inputPath, string outputPath, IReadOnlyList<SensitiveDataType> categories, Tokenizer tokenizer, bool hasHeaderRow = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -115,29 +116,32 @@ public static class CsvTable
         {
             using (var parser = CreateParser(inputPath))
             {
-                // The delimiter is detected on the first read, so read the headers before creating the writer.
-                var headers = ReadHeaders(parser);
+                // The delimiter is detected on the first read, so read the first row before creating the writer.
+                var firstRow = ReadHeaders(parser);
 
                 using var writer = new StreamWriter(partialPath, append: false, new UTF8Encoding(HasUtf8ByteOrderMark(inputPath)));
                 using var csvWriter = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture) { Delimiter = parser.Delimiter });
 
-                foreach (var header in headers)
+                // Saved when this block ends, before the output is given its final name.
+                using var batch = tokenizer.BeginBatch();
+                if (hasHeaderRow)
                 {
-                    csvWriter.WriteField(header);
-                }
-
-                csvWriter.NextRecord();
-
-                while (Read(parser))
-                {
-                    var record = parser.Record!;
-                    for (var i = 0; i < record.Length; i++)
+                    foreach (var header in firstRow)
                     {
-                        var category = i < categories.Count ? categories[i] : SensitiveDataType.FreeText;
-                        csvWriter.WriteField(tokenizer.Tokenize(category, record[i]));
+                        csvWriter.WriteField(header);
                     }
 
                     csvWriter.NextRecord();
+                }
+                else
+                {
+                    WriteMasked(csvWriter, firstRow, categories, tokenizer);
+                    rowCount++;
+                }
+
+                while (Read(parser))
+                {
+                    WriteMasked(csvWriter, parser.Record!, categories, tokenizer);
                     rowCount++;
                 }
             }
@@ -150,6 +154,18 @@ public static class CsvTable
             File.Delete(partialPath);
             throw;
         }
+    }
+
+    /// <summary>Writes one row with every cell tokenized; cells beyond the known columns are masked as free text.</summary>
+    private static void WriteMasked(CsvWriter csvWriter, IReadOnlyList<string> record, IReadOnlyList<SensitiveDataType> categories, Tokenizer tokenizer)
+    {
+        for (var i = 0; i < record.Count; i++)
+        {
+            var category = i < categories.Count ? categories[i] : SensitiveDataType.FreeText;
+            csvWriter.WriteField(tokenizer.Tokenize(category, record[i]));
+        }
+
+        csvWriter.NextRecord();
     }
 
     private static CsvParser CreateParser(string path)

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Masque.Core.Config;
 using Masque.Core.Tables;
 using Masque.Csv;
 using Masque.Excel;
@@ -45,7 +46,8 @@ public interface ISourceResolver
 /// private in-memory SQLite database for the length of one call.
 /// </summary>
 /// <param name="catalog">Named sources.</param>
-public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
+/// <param name="firstRows">Checks that each file's first row is column names, asking a person when it may be data.</param>
+public sealed class SourceResolver(SourceCatalog catalog, FirstRowReviewer firstRows) : ISourceResolver
 {
     /// <summary>File extensions read as delimited text.</summary>
     public static readonly IReadOnlySet<string> CsvExtensions =
@@ -100,19 +102,19 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
 
         if (CsvExtensions.Contains(extension))
         {
-            return Load(Path.GetFileName(path), [.. AsLoaded(CsvFile.Open(path))], writable);
+            return Load(Path.GetFileName(path), [.. AsLoaded(Checked(CsvFile.Open(path)))], writable);
         }
 
         if (ExcelWorkbook.Extensions.Contains(extension))
         {
             // A single workbook's tables are its sheets, named as in Excel.
-            return Load(Path.GetFileName(path), [.. AsLoaded(ExcelFile.Open(path))], writable);
+            return Load(Path.GetFileName(path), [.. AsLoaded(Checked(ExcelFile.Open(path)))], writable);
         }
 
         throw new SourceException($"Masque can't read {extension} files. " + Help());
     }
 
-    private static OpenedSource OpenFolder(string folder, bool writable)
+    private OpenedSource OpenFolder(string folder, bool writable)
     {
         var tables = new List<LoadedTable>();
         // Masque's own backups and temporary files keep their data extension, so they are skipped by name.
@@ -121,11 +123,11 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
             var extension = Path.GetExtension(file);
             if (CsvExtensions.Contains(extension))
             {
-                tables.AddRange(AsLoaded(CsvFile.Open(file)));
+                tables.AddRange(AsLoaded(Checked(CsvFile.Open(file))));
             }
             else if (ExcelWorkbook.Extensions.Contains(extension))
             {
-                tables.AddRange(WorkbookTablesInFolder(ExcelFile.Open(file)));
+                tables.AddRange(WorkbookTablesInFolder(Checked(ExcelFile.Open(file))));
             }
         }
 
@@ -138,26 +140,28 @@ public sealed class SourceResolver(SourceCatalog catalog) : ISourceResolver
     }
 
     /// <summary>A file's tables under their own names.</summary>
-    private static IEnumerable<LoadedTable> AsLoaded(ITableFile file) =>
-        file.Tables.Select((table, i) => new LoadedTable(file, i, table));
+    private static IEnumerable<LoadedTable> AsLoaded(ReviewedFile reviewed) =>
+        reviewed.File.Tables.Select((table, i) => new LoadedTable(reviewed.File, i, table, reviewed.Configs[i]));
+
+    /// <summary>
+    /// Settles each table's first row before anything shows its column names. Configs know columns by their SQL names, so
+    /// those are what a confirmed header row is looked up by.
+    /// </summary>
+    private ReviewedFile Checked(ITableFile file) => firstRows.Review(file, SqliteSources.ColumnNames);
 
     /// <summary>In a folder, a one-sheet workbook is named after its file; sheets of a larger workbook are "file_sheet".</summary>
-    private static IEnumerable<LoadedTable> WorkbookTablesInFolder(ExcelFile workbook)
+    private static IEnumerable<LoadedTable> WorkbookTablesInFolder(ReviewedFile workbook)
     {
-        var stem = Path.GetFileNameWithoutExtension(workbook.Path);
-        var sheets = workbook.Tables;
-        return sheets.Select((sheet, tableIndex) => new LoadedTable(
-            workbook, tableIndex, sheet with { Name = sheets.Count == 1 ? stem : $"{stem}_{sheet.Name}" }));
+        var stem = Path.GetFileNameWithoutExtension(workbook.File.Path);
+        return AsLoaded(workbook).Select(loaded => loaded with
+        {
+            Table = loaded.Table with { Name = workbook.File.Tables.Count == 1 ? stem : $"{stem}_{loaded.Table.Name}" },
+        });
     }
 
-    /// <summary>Checks every table has a real header row (before names are made SQL-safe), then loads them.</summary>
+    /// <summary>Loads checked tables into the in-memory copy.</summary>
     private static OpenedSource Load(string name, IReadOnlyList<LoadedTable> tables, bool writable)
     {
-        foreach (var table in tables)
-        {
-            HeaderRow.EnsureLooksLikeHeaders(table.Table.Name, table.Table.Headers);
-        }
-
         var files = new LoadedFiles(tables, writable);
         return new OpenedSource(name, files.Connection, files);
     }

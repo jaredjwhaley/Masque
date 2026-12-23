@@ -21,7 +21,7 @@ public sealed class NameDetector() : SensitiveDataDetector(
     headerExclusions:
     [
         "company", "employer", "business", "file", "plan", "product", "department", "dept", "client", "vendor",
-        "street", "city", "town", "county", "state", "country",
+        "street", "city", "town", "county", "state", "country", "group", "external",
         // First/Last also start dates and events: LastVisit, FirstDay, LastPayDate, LastLogin, LastUpdated.
         "date", "dt", "visit", "time", "day", "login", "update", "modified", "payment", "pay",
     ])

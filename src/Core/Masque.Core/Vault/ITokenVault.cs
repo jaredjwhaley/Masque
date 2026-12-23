@@ -51,4 +51,13 @@ public interface ITokenVault
     /// <param name="token">The token.</param>
     /// <returns>Each recorded spelling once, in no set order; empty for an unknown token.</returns>
     IReadOnlyCollection<string> GetSpellings(SensitiveDataType category, string token);
+
+    /// <summary>
+    /// Starts a batch: until it is disposed, new entries may be saved in groups instead of one by one, which is much
+    /// faster for a vault on disk. Entries are readable through this vault at once. Disposing always saves what was
+    /// added, even after an error, because each entry is complete on its own. Close the batch before publishing
+    /// anything that relies on the entries. Batches may nest; the outermost one saves.
+    /// </summary>
+    /// <returns>The batch; dispose it to save.</returns>
+    IDisposable BeginBatch();
 }

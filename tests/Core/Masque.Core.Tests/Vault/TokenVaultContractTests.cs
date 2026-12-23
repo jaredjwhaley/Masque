@@ -115,4 +115,47 @@ public abstract class TokenVaultContractTests
 
         Vault.GetSpellings(SensitiveDataType.Phone, "900-11-2222").ShouldBeEmpty();
     }
+
+    /// <summary>Values added in a batch can be read inside it, and stay after it closes.</summary>
+    [Fact]
+    public void BeginBatch_AddedValues_ReadableInsideAndAfter()
+    {
+        using (Vault.BeginBatch())
+        {
+            Vault.Add(SensitiveDataType.Ssn, "123456789", "900-11-2222");
+            Vault.TryGetToken(SensitiveDataType.Ssn, "123456789", out _).ShouldBeTrue();
+        }
+
+        Vault.TryGetToken(SensitiveDataType.Ssn, "123456789", out var token).ShouldBeTrue();
+        token.ShouldBe("900-11-2222");
+    }
+
+    /// <summary>A refused value inside a batch doesn't lose the values around it.</summary>
+    [Fact]
+    public void BeginBatch_DuplicateInside_KeepsTheOthers()
+    {
+        using (Vault.BeginBatch())
+        {
+            Vault.Add(SensitiveDataType.Ssn, "123456789", "900-11-2222");
+            Should.Throw<InvalidOperationException>(() => Vault.Add(SensitiveDataType.Ssn, "123456789", "900-11-3333"));
+            Vault.Add(SensitiveDataType.Ssn, "987654321", "900-11-4444");
+        }
+
+        Vault.ContainsToken(SensitiveDataType.Ssn, "900-11-2222").ShouldBeTrue();
+        Vault.ContainsToken(SensitiveDataType.Ssn, "900-11-4444").ShouldBeTrue();
+    }
+
+    /// <summary>Batches may nest; closing one twice changes nothing.</summary>
+    [Fact]
+    public void BeginBatch_NestedAndClosedTwice_Works()
+    {
+        var outer = Vault.BeginBatch();
+        var inner = Vault.BeginBatch();
+        inner.Dispose();
+        inner.Dispose();
+        Vault.Add(SensitiveDataType.Ssn, "123456789", "900-11-2222");
+        outer.Dispose();
+
+        Vault.ContainsToken(SensitiveDataType.Ssn, "900-11-2222").ShouldBeTrue();
+    }
 }

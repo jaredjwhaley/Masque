@@ -185,3 +185,12 @@ Safe | Visit Count | 3; 5; 1
 BirthYear | YOB | 1980; 1931; 1975
 DiagnosisCode | Primary Diagnosis | E11.9; Z00.00; I10
 DiagnosisCode | ICD10 | S72.001A; J45.909
+
+# From the first outside use, 2026-12-22 (made-up values)
+FreeText | GroupName | Example Company 1 LLC; Example Company 2 LLC; Example Company 1 LLC
+FreeText | ExternalName | Sample Group 1; Sample Group 2
+Code | EmailFreq | Daily; Weekly; Daily
+Code | IsActive | 0; 1; 1
+NonPersonalDate | CreatedAt | 2025-03-01 08:15:00; 2025-03-02 09:30:00
+Code | Source | Import; Upload; Import
+Identifier | FEIN | 00-0000001; 00-0000002

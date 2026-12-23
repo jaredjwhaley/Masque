@@ -5,6 +5,7 @@ using Masque.Core.Detection;
 using Masque.Core.Fakes;
 using Masque.Core.Policy;
 using Masque.Core.Tables;
+using Masque.Core.Vault;
 using Masque.Csv;
 using Masque.Vault;
 
@@ -70,23 +71,33 @@ public static class MasqueCli
 
         var sample = CsvTable.ReadSample(options.InputPath);
 
-        // Without a header row, the "headers" are real data, and printing them would leak it.
-        if (sample.Headers.Any(ColumnClassifier.Default.LooksLikeSensitiveValue))
-        {
-            throw new CsvTableException(
-                "The first row looks like data, not column headers. Add a header row and try again.");
-        }
-
         var store = new ConfigStore(options.ConfigFolder);
-        var proposer = new ConfigProposer(store, ColumnClassifier.CreateDefault());
-        var config = proposer.LoadOrPropose(Path.GetFileName(options.InputPath), sample.Headers, sample.ColumnSamples).Config;
+        var proposer = new ConfigProposer(store, ColumnClassifier.Default);
+        var firstRows = new FirstRowReviewer(store, proposer, ColumnClassifier.Default);
+
+        // Without a header row the "headers" are real data, and printing them would leak it. So a doubtful first row is
+        // settled first, on the whole file, and printed only once a person has said it holds column names.
+        var wasInDoubt = firstRows.IsInDoubt(sample.Headers, sample.Headers, sample.ColumnSamples);
+        var reviewed = wasInDoubt ? firstRows.Review(CsvFile.Open(options.InputPath)) : null;
+        var table = reviewed?.File.Tables[0];
+        var headers = table?.Headers ?? sample.Headers;
+        var hasHeaderRow = table?.HasHeaderRow ?? true;
+        var config = (reviewed?.Configs[0] ?? proposer.LoadOrPropose(Path.GetFileName(options.InputPath), sample.Headers, sample.ColumnSamples)).Config;
         var fingerprint = config.Fingerprint;
 
         WritePlan(output, options.InputPath, fingerprint, config);
 
+        if (config.FirstRow == FirstRowKind.Unanswered)
+        {
+            WriteFirstRowQuestion(output, store.PathFor(fingerprint));
+            return ExitCodes.NeedsReview;
+        }
+
         if (!config.ReviewedByPerson)
         {
-            if (!options.Accept)
+            // Names shown for the first time on this run can't have been reviewed yet, whatever --accept says.
+            var namesAreNew = wasInDoubt && hasHeaderRow;
+            if (!options.Accept || namesAreNew)
             {
                 output.WriteLine();
                 output.WriteLine("This is a new set of columns. Review the proposed categories in:");
@@ -103,15 +114,15 @@ public static class MasqueCli
 
         if (options.Fake)
         {
-            return WriteFakeCopy(options, config, output, keyProtector);
+            return WriteFakeCopy(options, reviewed?.File ?? CsvFile.Open(options.InputPath), config, output, keyProtector);
         }
 
         var outputPath = options.OutputPath ?? CliOptions.DefaultOutputPath(options.InputPath);
-        var categories = sample.Headers.Select(config.CategoryFor).ToList();
+        var categories = headers.Select(config.CategoryFor).ToList();
 
         using var vault = SqliteTokenVault.Open(options.VaultPath, keyProtector ?? KeyProtectors.ForCurrentPlatform());
-        var tokenizer = Tokenizer.CreateDefault(vault, CryptoRandomSource.Shared);
-        var rows = CsvTable.Mask(options.InputPath, outputPath, categories, tokenizer);
+        var tokenizer = Tokenizer.CreateDefault(new CachingTokenVault(vault), CryptoRandomSource.Shared);
+        var rows = CsvTable.Mask(options.InputPath, outputPath, categories, tokenizer, hasHeaderRow);
 
         output.WriteLine($"Masked {rows} rows: {outputPath}");
         return ExitCodes.Success;
@@ -121,16 +132,15 @@ public static class MasqueCli
     /// Writes the fake copy. With no policy on the command line, every type any privacy standard masks is faked (fail
     /// closed). The token vault is opened too, so no fake can ever equal a token.
     /// </summary>
-    private static int WriteFakeCopy(CliOptions options, MaskConfig config, TextWriter output, IKeyProtector? keyProtector)
+    private static int WriteFakeCopy(CliOptions options, ITableFile file, MaskConfig config, TextWriter output, IKeyProtector? keyProtector)
     {
         var protector = keyProtector ?? KeyProtectors.ForCurrentPlatform();
-        var file = CsvFile.Open(options.InputPath);
         var columnTypes = file.Tables.Select(table => (IReadOnlyList<SensitiveDataType>)[.. table.Headers.Select(config.CategoryFor)]).ToList();
-        var copyPath = options.OutputPath ?? FakeCopyWriter.DefaultCopyPath(options.InputPath);
+        var copyPath = CopyPath(options);
 
         using var tokenVault = SqliteTokenVault.Open(options.VaultPath, protector);
         using var fakesVault = SqliteTokenVault.Open(options.FakesPath ?? MasquePaths.DefaultFakes, protector);
-        var maker = FakeMaker.CreateDefault(fakesVault, tokenVault, CryptoRandomSource.Shared, TimeProvider.System);
+        var maker = FakeMaker.CreateDefault(new CachingTokenVault(fakesVault), tokenVault, CryptoRandomSource.Shared, TimeProvider.System);
         var result = new FakeCopyWriter(maker, ColumnClassifier.Default).Write(file, columnTypes, MaskingRequirements.Strictest, copyPath);
 
         var counts = result.FakedCellCounts.OrderBy(entry => entry.Key.ToString(), StringComparer.Ordinal).Select(entry => $"{entry.Key} {entry.Value}");
@@ -142,6 +152,33 @@ public static class MasqueCli
         }
 
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// The copy's path. The copy writer reads a relative path from the source's folder, but on a command line it means
+    /// the current folder, so paths with a folder in them are made full here. A bare --out name stays beside the input.
+    /// </summary>
+    private static string CopyPath(CliOptions options)
+    {
+        if (options.OutputPath is null)
+        {
+            return FakeCopyWriter.DefaultCopyPath(Path.GetFullPath(options.InputPath));
+        }
+
+        var isBareName = string.IsNullOrEmpty(Path.GetDirectoryName(options.OutputPath));
+        return isBareName ? options.OutputPath : Path.GetFullPath(options.OutputPath);
+    }
+
+    /// <summary>Asks the person what the first row is, without printing it.</summary>
+    private static void WriteFirstRowQuestion(TextWriter output, string configPath)
+    {
+        output.WriteLine();
+        output.WriteLine("The first row may be data rather than column names, so it isn't shown and columns are named by position.");
+        output.WriteLine("Open the CSV file yourself to check, then set \"firstRow\" in this config:");
+        output.WriteLine($"  {configPath}");
+        output.WriteLine("  \"Data\"     there is no header row. Check the categories above, then run again with --accept.");
+        output.WriteLine("  \"Headers\"  the row is column names. Run again to see and review them.");
+        output.WriteLine("--accept alone doesn't answer this.");
     }
 
     private static void WritePlan(TextWriter output, string inputPath, string fingerprint, MaskConfig config)

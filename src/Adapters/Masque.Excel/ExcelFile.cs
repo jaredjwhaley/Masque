@@ -16,12 +16,14 @@ public sealed class ExcelFile : ITableFile
 {
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss"];
 
+    private readonly IReadOnlyList<SheetRows> _sheetRows;
     private readonly IReadOnlyList<SheetTable> _sheets;
     private readonly FileStamp _fileStamp;
 
-    private ExcelFile(string path, IReadOnlyList<SheetTable> sheets, FileStamp fileStamp)
+    private ExcelFile(string path, IReadOnlyList<SheetRows> sheetRows, IReadOnlyList<SheetTable> sheets, FileStamp fileStamp)
     {
         Path = path;
+        _sheetRows = sheetRows;
         _sheets = sheets;
         _fileStamp = fileStamp;
     }
@@ -31,6 +33,17 @@ public sealed class ExcelFile : ITableFile
 
     /// <inheritdoc />
     public IReadOnlyList<TableData> Tables => [.. _sheets.Select(sheet => sheet.Table)];
+
+    /// <inheritdoc />
+    public FileStamp Stamp => _fileStamp;
+
+    /// <inheritdoc />
+    public ITableFile WithoutHeaderRow(IReadOnlySet<int> tableIndexes)
+    {
+        ArgumentNullException.ThrowIfNull(tableIndexes);
+        return new ExcelFile(Path, _sheetRows,
+            [.. _sheets.Select((sheet, i) => tableIndexes.Contains(i) ? _sheetRows[i].WithoutHeaderRow() : sheet)], _fileStamp);
+    }
 
     /// <summary>Reads a workbook, noting where each table sits on its sheet so a save can find the right cells.</summary>
     /// <param name="path">The workbook file (.xlsx, .xlsm, .xlsb or .xls; only .xlsx can be saved).</param>
@@ -42,7 +55,8 @@ public sealed class ExcelFile : ITableFile
 
         // Stamped before reading, so a change made while reading is caught at save time.
         var fileStamp = FileStamp.Of(path);
-        return new ExcelFile(path, ExcelWorkbook.ReadSheets(path), fileStamp);
+        var sheetRows = ExcelWorkbook.ReadSheets(path);
+        return new ExcelFile(path, sheetRows, [.. sheetRows.Select(sheet => sheet.WithHeaderRow())], fileStamp);
     }
 
     /// <inheritdoc />
@@ -108,7 +122,10 @@ public sealed class ExcelFile : ITableFile
 
             for (var i = 0; i < changes.Count; i++)
             {
-                tablePlans.Add(Plan(name, sheets[i], _sheets[i].Layout, changes[i]));
+                changes[i].EnsureColumnFits(_sheets[i].Table);
+                tablePlans.Add(changes[i].AddedColumn is { } addedColumn
+                    ? AddedColumnPlanner.Plan(name, workbook, sheets[i], _sheets[i], addedColumn)
+                    : Plan(name, sheets[i], _sheets[i].Layout, changes[i]));
             }
 
             if (changes.Any(change => change.DeletedRows.Count > 0 || change.InsertedRows.Count > 0))
@@ -125,11 +142,13 @@ public sealed class ExcelFile : ITableFile
             }
             else
             {
-                saved = XlsxCellWriter.Write(name, content, [.. tablePlans.SelectMany(tablePlan => tablePlan.Updates)]);
+                saved = XlsxCellWriter.Write(name, content, [.. tablePlans.SelectMany(tablePlan => tablePlan.Updates)],
+                    [.. tablePlans.Select(tablePlan => tablePlan.NewColumnWidth).OfType<ColumnWidth>()]);
             }
         }
 
-        ReadBackCheck.Verify(name, saved, [.. _sheets.Select((sheet, i) => Expected(sheet.Table, changes[i], tablePlans[i]))]);
+        ReadBackCheck.Verify(name, saved, [.. _sheets.Select((sheet, i) => Expected(sheet.Table, changes[i], tablePlans[i]))],
+            [.. _sheets.Select(sheet => sheet.Layout.FirstColumn)]);
         return saved;
     }
 
@@ -254,6 +273,16 @@ public sealed class ExcelFile : ITableFile
     {
         var width = table.Headers.Count;
         var rows = table.Rows.Select(row => Padded(row, width)).ToList();
+        if (change.AddedColumn is { } addedColumn)
+        {
+            var addedText = CellText.From(tablePlan.AddedValue);
+            return table with
+            {
+                Headers = [.. table.Headers, addedColumn.Header],
+                Rows = [.. rows.Select(row => (IReadOnlyList<string?>)[.. row, addedText])],
+            };
+        }
+
         for (var i = 0; i < change.Updates.Count; i++)
         {
             var update = change.Updates[i];
@@ -351,4 +380,7 @@ public sealed class ExcelFile : ITableFile
 /// <summary>What one table's change writes, with every value resolved as it will be stored.</summary>
 /// <param name="Updates">One write per updated cell, in the same order as the change's updates.</param>
 /// <param name="Inserted">The inserted rows' values, resolved.</param>
-internal sealed record TablePlan(IReadOnlyList<CellWrite> Updates, IReadOnlyList<IReadOnlyList<object?>> Inserted);
+/// <param name="AddedValue">An added column's value as stored, or null.</param>
+/// <param name="NewColumnWidth">An added column's width, or null when no column is added.</param>
+internal sealed record TablePlan(
+    IReadOnlyList<CellWrite> Updates, IReadOnlyList<IReadOnlyList<object?>> Inserted, object? AddedValue = null, ColumnWidth? NewColumnWidth = null);

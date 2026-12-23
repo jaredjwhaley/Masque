@@ -35,6 +35,24 @@ public sealed class CsvFile : ITableFile
     /// <inheritdoc />
     public IReadOnlyList<TableData> Tables => [_table];
 
+    /// <inheritdoc />
+    public FileStamp Stamp => _fileStamp;
+
+    /// <inheritdoc />
+    public ITableFile WithoutHeaderRow(IReadOnlySet<int> tableIndexes)
+    {
+        ArgumentNullException.ThrowIfNull(tableIndexes);
+        if (!tableIndexes.Contains(0) || !_table.HasHeaderRow)
+        {
+            return this;
+        }
+
+        // The widest row sets the width: without a header, the first row is no more likely to be complete than any other.
+        List<IReadOnlyList<string?>> rows = [[.. _table.Headers], .. _table.Rows];
+        var table = new TableData(_table.Name, HeaderRow.PositionNames(rows.Max(row => row.Count)), rows) { HasHeaderRow = false };
+        return new CsvFile(Path, table, _delimiter, _hasByteOrderMark, _newLine, _fileStamp);
+    }
+
     /// <summary>Reads a CSV file, noting how it is written so a save can match it.</summary>
     /// <param name="path">The CSV file.</param>
     /// <returns>The file, read.</returns>
@@ -53,7 +71,7 @@ public sealed class CsvFile : ITableFile
     public string Save(IReadOnlyList<TableChanges> changes)
     {
         var rows = Apply(OnlyChanges(changes));
-        return FileReplacer.Replace(Path, _fileStamp, stream => Write(stream, rows));
+        return FileReplacer.Replace(Path, _fileStamp, stream => Write(stream, HeadersAfter(changes[0]), rows));
     }
 
     /// <inheritdoc />
@@ -62,7 +80,7 @@ public sealed class CsvFile : ITableFile
         ArgumentException.ThrowIfNullOrWhiteSpace(copyPath);
 
         var rows = Apply(OnlyChanges(changes));
-        return FileCopyWriter.Write(Path, _fileStamp, copyPath, stream => Write(stream, rows));
+        return FileCopyWriter.Write(Path, _fileStamp, copyPath, stream => Write(stream, HeadersAfter(changes[0]), rows));
     }
 
     /// <summary>The one table's changes; a CSV file holds a single table.</summary>
@@ -80,6 +98,12 @@ public sealed class CsvFile : ITableFile
     /// <summary>The file's rows after the changes: updated cells, deleted rows dropped, inserted rows at the end.</summary>
     private List<string?[]> Apply(TableChanges change)
     {
+        change.EnsureColumnFits(_table);
+        if (change.AddedColumn is { } addedColumn)
+        {
+            return [.. _table.Rows.Select((row, i) => WithAddedCell(row, i, Text(addedColumn.Value)))];
+        }
+
         var rows = _table.Rows.Select(row => row.ToArray()).ToList();
 
         foreach (var update in change.Updates)
@@ -101,7 +125,34 @@ public sealed class CsvFile : ITableFile
         return keptRows;
     }
 
-    private void Write(Stream stream, IReadOnlyList<string?[]> rows)
+    /// <summary>The header row after a change.</summary>
+    private string?[] HeadersAfter(TableChanges change) =>
+        change.AddedColumn is { } addedColumn ? [.. _table.Headers, addedColumn.Header] : [.. _table.Headers];
+
+    /// <summary>
+    /// A row with a new last cell, filled out first when it is short so the value sits under its header. A row with no
+    /// values at all gets a blank.
+    /// </summary>
+    private string?[] WithAddedCell(IReadOnlyList<string?> row, int rowIndex, string value)
+    {
+        var width = _table.Headers.Count;
+        if (row.Skip(width).Any(cell => !string.IsNullOrWhiteSpace(cell)))
+        {
+            throw new TableFileException(
+                $"Data row {rowIndex + 1} in {System.IO.Path.GetFileName(Path)} has more cells than the header, so a new column would mix with them. Nothing was saved; fix that row first.");
+        }
+
+        var cells = new string?[width + 1];
+        for (var i = 0; i < Math.Min(width, row.Count); i++)
+        {
+            cells[i] = row[i];
+        }
+
+        cells[width] = cells.Any(cell => !string.IsNullOrWhiteSpace(cell)) ? value : string.Empty;
+        return cells;
+    }
+
+    private void Write(Stream stream, string?[] headers, IReadOnlyList<string?[]> rows)
     {
         using var writer = new StreamWriter(stream, new UTF8Encoding(_hasByteOrderMark), leaveOpen: true);
         using var csvWriter = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -110,7 +161,7 @@ public sealed class CsvFile : ITableFile
             NewLine = _newLine,
         });
 
-        foreach (var row in rows.Prepend([.. _table.Headers]))
+        foreach (var row in _table.HasHeaderRow ? rows.Prepend(headers) : rows)
         {
             foreach (var field in row)
             {

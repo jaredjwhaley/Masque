@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Text.Json;
 using Masque.Core;
+using Masque.Core.Config;
+using Masque.Core.Detection;
 using Masque.Core.Policy;
 using Masque.Core.Query;
 using Masque.Core.Tables;
@@ -71,7 +73,9 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
 
         // The fakes vault sits beside the token vault, so a test or a MASQUE_HOME folder keeps both together.
         options.FakesVaultPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(vaultPath))!, Path.GetFileName(MasquePaths.DefaultFakes));
-        return new MasqueToolService(new SourceResolver(new SourceCatalog(sourcesPath)), MasqueGate.Create(options));
+        var configs = new ConfigStore(configFolder);
+        var firstRows = new FirstRowReviewer(configs, new ConfigProposer(configs, ColumnClassifier.Default), ColumnClassifier.Default);
+        return new MasqueToolService(new SourceResolver(new SourceCatalog(sourcesPath), firstRows), MasqueGate.Create(options));
     }
 
     /// <summary>Creates the service with the default locations under the Masque folder.</summary>
@@ -86,7 +90,7 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     public ToolReply Describe(string source) => Guarded(() =>
     {
         using var opened = sources.Open(source);
-        using var connection = gate.Wrap(opened.Connection);
+        using var connection = gate.Wrap(opened.Connection, fileConfigs: opened.Files?.FileConfigs());
         return new ToolReply(ReplyFormatter.Describe(opened.Name, gate.DescribeTables(connection)), IsError: false);
     });
 
@@ -101,6 +105,11 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
         string source, string sql, int maxRows, IReadOnlyList<string>? allowTypes = null, IReadOnlyList<string>? standards = null) => Guarded(() =>
     {
         // Check the SQL before loading anything, so a refused query costs nothing.
+        if (AddColumnStatement.IsAlter(sql))
+        {
+            return Error($"masque_query runs SELECT statements only. To add a column to a CSV or Excel file, use masque_execute with {AddColumnStatement.Syntax}.");
+        }
+
         if (SqlStatement.Parse(sql).Kind != StatementKind.Select)
         {
             return Error("masque_query runs SELECT statements only. Use masque_execute for INSERT, UPDATE or DELETE.");
@@ -109,7 +118,7 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
         var allowed = ParseTypes(allowTypes);
         var addedStandards = ParseNames<PrivacyStandard>(standards, "standards");
         using var opened = sources.Open(source);
-        using var connection = gate.Wrap(opened.Connection);
+        using var connection = gate.Wrap(opened.Connection, fileConfigs: opened.Files?.FileConfigs());
         using var command = (MaskingDbCommand)connection.CreateCommand();
         command.CommandText = sql;
         command.AllowedRawTypes = allowed;
@@ -127,12 +136,12 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     });
 
     /// <summary>
-    /// Runs one INSERT, UPDATE or DELETE, if the policy lets the assistant write. On CSV or Excel data the write runs
+    /// Runs one INSERT, UPDATE or DELETE, or adds a column to a CSV or Excel table (<see cref="AddColumnStatement"/>), if the policy lets the assistant write. On CSV or Excel data the write runs
     /// on an in-memory copy and is then saved: back to the files it changed, each with a backup of its previous
     /// version, or with <paramref name="saveAs"/> to a new file beside the source, which is left unchanged.
     /// </summary>
     /// <param name="source">A named source, a database, CSV or Excel file, or a folder of CSV and Excel files.</param>
-    /// <param name="sql">One INSERT, UPDATE or DELETE statement.</param>
+    /// <param name="sql">One INSERT, UPDATE, DELETE or ALTER TABLE ... ADD COLUMN ... DEFAULT statement.</param>
     /// <param name="saveAs">
     /// Optional, for a single CSV or Excel file: the new file's name (or a path in the source's folder). It must not
     /// exist yet and must keep the source's extension.
@@ -140,6 +149,11 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     /// <returns>The reply, with the number of rows changed and any files saved; never data.</returns>
     public ToolReply Execute(string source, string sql, string? saveAs = null) => Guarded(() =>
     {
+        if (AddColumnStatement.IsAlter(sql))
+        {
+            return AddColumn(source, AddColumnStatement.Parse(sql), string.IsNullOrWhiteSpace(saveAs) ? null : saveAs.Trim());
+        }
+
         if (SqlStatement.Parse(sql).Kind == StatementKind.Select)
         {
             return Error("masque_execute runs INSERT, UPDATE or DELETE only. Use masque_query for SELECT.");
@@ -155,7 +169,7 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
             return Error(LoadedFiles.OneFileForSaveAs);
         }
 
-        using var connection = gate.Wrap(opened.Connection);
+        using var connection = gate.Wrap(opened.Connection, fileConfigs: opened.Files?.FileConfigs());
         using var command = connection.CreateCommand();
         command.CommandText = sql;
 
@@ -185,16 +199,16 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
     public ToolReply FakeCopy(string source, string? copyName = null) => Guarded(() =>
     {
         using var opened = sources.Open(source);
-        if (opened.Files?.SingleFile is not { } file)
+        if (opened.Files is not { SingleFile: { } file } files)
         {
             return Error("a fake copy is made of one CSV or Excel file; databases and folders aren't supported. Nothing was written.");
         }
 
         var copyPath = string.IsNullOrWhiteSpace(copyName) ? FakeCopyWriter.DefaultCopyPath(file.Path) : copyName.Trim();
-        using var connection = gate.Wrap(opened.Connection);
+        using var connection = gate.Wrap(opened.Connection, fileConfigs: opened.Files?.FileConfigs());
         try
         {
-            var result = gate.WriteFakeCopy(connection, file, opened.Files.TableNamesFor(file), copyPath);
+            var result = gate.WriteFakeCopy(connection, file, files.TableNamesFor(file), copyPath);
             return new ToolReply(ReplyFormatter.FakeCopied(opened.Name, result), IsError: false);
         }
         catch (ReviewRequiredException exception)
@@ -205,6 +219,52 @@ public sealed class MasqueToolService(ISourceResolver sources, MasqueGate gate) 
 
     /// <inheritdoc />
     public void Dispose() => gate.Dispose();
+
+    /// <summary>
+    /// Adds a column to one table of a CSV or Excel source, saves it, and proposes the config its new headers need.
+    /// Every check runs before anything is saved.
+    /// </summary>
+    private ToolReply AddColumn(string source, AddColumnStatement statement, string? copyName)
+    {
+        using var opened = sources.Open(source, writable: true);
+        if (opened.Files is not { } files)
+        {
+            return Error("a column can be added only to a CSV or Excel file, not to a database. Nothing was changed.");
+        }
+
+        if (copyName is not null && files.FileCount != 1)
+        {
+            return Error(LoadedFiles.OneFileForSaveAs);
+        }
+
+        using var connection = gate.Wrap(opened.Connection, fileConfigs: opened.Files?.FileConfigs());
+        try
+        {
+            var plan = gate.PlanAddColumn(connection, statement);
+            var (savedFile, rowCount) = files.AddColumn(plan.Table, plan.Column, copyName);
+            return new ToolReply(ReplyFormatter.ColumnAdded(opened.Name, plan, rowCount, savedFile, CarriedOverConfig(plan)), IsError: false);
+        }
+        catch (ReviewRequiredException exception)
+        {
+            return new ToolReply(ReplyFormatter.NeedsReview(exception.Pending, "No column added"), IsError: false);
+        }
+    }
+
+    /// <summary>
+    /// The new headers' config, or null when it can't be read or written. The file is saved by then, so that must not
+    /// be reported as a failed change; the next call on the file proposes a config or names the problem.
+    /// </summary>
+    private TableConfig? CarriedOverConfig(AddColumnPlan plan)
+    {
+        try
+        {
+            return gate.CarryOverReview(plan);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Reads up to <paramref name="maxRows"/> rows as text, noting whether more existed.</summary>
     private static QueryTable ReadAll(MaskingDbDataReader reader, int maxRows)

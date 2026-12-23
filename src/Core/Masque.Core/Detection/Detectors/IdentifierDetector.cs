@@ -13,7 +13,7 @@ public sealed partial class IdentifierDetector() : SensitiveDataDetector(
     [
         "id", "ids", "identifier", "number", "num", "no", "acct", "account", "mrn", "npi", "license", "licence", "lic",
         "serial", "badge", "certificate", "cert", "username", "userid", "login", "createdby", "modifiedby", "updatedby",
-        "device",
+        "device", "ein", "fein", "tin",
     ])
 {
     /// <inheritdoc />

@@ -175,6 +175,10 @@ public class FakeCopyWriterTests
 
         public IReadOnlyList<TableData> Tables { get; } = [new TableData("people", headers, rows)];
 
+        public FileStamp Stamp { get; } = new(0, DateTime.UnixEpoch);
+
+        public ITableFile WithoutHeaderRow(IReadOnlySet<int> tableIndexes) => throw new NotSupportedException();
+
         public IReadOnlyList<TableChanges>? SavedChanges { get; private set; }
 
         public string? SavedCopyPath { get; private set; }

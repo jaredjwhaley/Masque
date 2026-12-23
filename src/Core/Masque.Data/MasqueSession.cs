@@ -31,6 +31,12 @@ internal sealed class MasqueSession(DbConnection connection, IMasqueDialect dial
     /// </summary>
     public DbTransaction? Transaction { get; set; }
 
+    /// <summary>
+    /// Configs the caller already found for tables it loaded from files, by table name. Their first row has been checked
+    /// (<see cref="FirstRowReviewer"/>), so they are used as they are.
+    /// </summary>
+    public IReadOnlyDictionary<string, TableConfig> FileConfigs { get; init; } = new Dictionary<string, TableConfig>();
+
     /// <summary>Whether a checked write is running, which the dialect's guard reads.</summary>
     public bool WritesAllowed => Volatile.Read(ref _writeDepth) > 0;
 
