@@ -112,6 +112,12 @@ public sealed class ColumnClassifier
         return typesNamed > 1 ? DetectionConfidence.Medium : DetectionConfidence.High;
     }
 
+    /// <summary>Whether any detector knows a column name's words, such as "Pay Date" or "EE_SSN".</summary>
+    /// <param name="header">A column name.</param>
+    /// <returns><see langword="true"/> when at least one detector votes on it.</returns>
+    public bool RecognizesHeader(string? header) =>
+        !string.IsNullOrWhiteSpace(header) && _detectors.Any(detector => detector.CheckHeader(header) is not null);
+
     /// <summary>Whether a column holds sensitive data: its classified type is masked under the strictest standards.</summary>
     /// <param name="header">The column header.</param>
     /// <param name="samples">A sample of the column's values.</param>

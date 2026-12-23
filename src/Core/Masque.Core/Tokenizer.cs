@@ -67,6 +67,13 @@ public sealed class Tokenizer
         new ZipRule(),
     ];
 
+    /// <summary>
+    /// Starts a batch, so new tokens are saved in groups instead of one by one. Dispose it before publishing anything
+    /// that holds the tokens.
+    /// </summary>
+    /// <returns>The batch; disposing it saves.</returns>
+    public IDisposable BeginBatch() => _vault.BeginBatch();
+
     /// <summary>Returns the token for a value, creating and storing one the first time the value is seen.</summary>
     /// <param name="category">What kind of value this is.</param>
     /// <param name="value">The real value. Null, empty and whitespace-only values are returned unchanged.</param>

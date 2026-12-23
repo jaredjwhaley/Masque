@@ -65,6 +65,15 @@ public static class SqliteSources
         return [.. TableLoader.Shapes(tables).Select(shape => shape.Name)];
     }
 
+    /// <summary>The names <see cref="LoadTables"/> gives a table's columns: its headers, made unique, with blanks filled in.</summary>
+    /// <param name="table">The table.</param>
+    /// <returns>One SQL column name per header.</returns>
+    public static IReadOnlyList<string> ColumnNames(TableData table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return SqlName.MakeUnique(table.Headers, "Column");
+    }
+
     /// <summary>
     /// Works out what writes did to tables loaded by <see cref="LoadTables"/>: the cells that changed (with their new
     /// values), and the rows deleted and inserted, by their position in the file.

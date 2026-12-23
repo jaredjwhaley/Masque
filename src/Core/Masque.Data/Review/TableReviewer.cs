@@ -24,7 +24,7 @@ internal sealed class TableReviewer(ConfigStore store, ConfigProposer proposer)
     public MaskConfig? Reviewed(MasqueSession session, TableReference table, List<TableConfig> pendingConfigs)
     {
         var loadedConfig = Load(session, table);
-        if (loadedConfig.Config.ReviewedByPerson)
+        if (loadedConfig.Config.IsReady)
         {
             return loadedConfig.Config;
         }
@@ -44,21 +44,39 @@ internal sealed class TableReviewer(ConfigStore store, ConfigProposer proposer)
             return new TableConfig(table.Qualified, store.PathFor(cached.Fingerprint), cached);
         }
 
-        var headers = Run(session, session.Dialect.SampleSql(table, 0), reader =>
-            Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList());
+        if (session.FileConfigs.TryGetValue(table.Name, out var fileConfig))
+        {
+            return fileConfig with { Table = table.Qualified };
+        }
+
+        var headers = Headers(session, table);
 
         // Without a header row the "column names" are real values, and showing them would leak data.
         HeaderRow.EnsureLooksLikeHeaders(table.Qualified, headers);
 
         var fingerprint = SchemaFingerprint.Compute(headers);
         var config = store.Load(fingerprint) ?? proposer.LoadOrPropose(Sample(session, table, headers)).Config;
-        if (config.ReviewedByPerson)
+        if (config.IsReady)
         {
             session.RememberReviewed(table, config);
         }
 
         return new TableConfig(table.Qualified, store.PathFor(fingerprint), config);
     }
+
+    /// <summary>A table's column names, in order.</summary>
+    /// <param name="session">The connection's session.</param>
+    /// <param name="table">The table, as listed.</param>
+    /// <returns>The names.</returns>
+    public static IReadOnlyList<string> Headers(MasqueSession session, TableReference table) =>
+        Run(session, session.Dialect.SampleSql(table, 0), reader =>
+            Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList());
+
+    /// <summary>Proposes the config for a table that gained a column; see <see cref="ConfigProposer.CarryOver"/>.</summary>
+    /// <param name="plan">The added column and the reviewed config.</param>
+    /// <returns>The config for the new headers.</returns>
+    public TableConfig CarryOver(AddColumnPlan plan) =>
+        proposer.CarryOver(plan.Table, plan.ReviewedConfig, plan.Headers, plan.Column.Header, CellText.From(plan.Column.Value));
 
     /// <summary>Reads the first rows of a table as text, for classifying its columns. The values never leave Masque.</summary>
     private static TableData Sample(MasqueSession session, TableReference table, IReadOnlyList<string> headers)

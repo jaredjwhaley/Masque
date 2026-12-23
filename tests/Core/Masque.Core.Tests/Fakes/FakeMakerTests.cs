@@ -180,4 +180,79 @@ public class FakeMakerTests
 
         fake.ShouldMatch(@"^\d+ [A-Za-z ]+, [A-Za-z .'-]+$");
     }
+
+    /// <summary>
+    /// A column with more distinct names than the fake lists hold still gets a fake for every name: names are built
+    /// from a stored seed, so people may share a fake first name, as real people do. (It used to run out near 5,000.)
+    /// </summary>
+    [Fact]
+    public void MakeFake_MoreDistinctNamesThanTheList_NeverRunsOut()
+    {
+        var maker = CreateMaker();
+
+        for (var i = 0; i < 8_000; i++)
+        {
+            var realName = $"Zz{(char)('a' + (i % 26))}{(char)('a' + (i / 26 % 26))}{(char)('a' + (i / 676))}";
+            maker.MakeFake(SensitiveDataType.Name, realName).ShouldNotBe(realName);
+        }
+    }
+
+    /// <summary>One person's name gets one fake in every spelling: order, capitals and spacing.</summary>
+    [Fact]
+    public void MakeFake_NameSpellings_ShareOneFake()
+    {
+        var maker = CreateMaker();
+        var words = maker.MakeFake(SensitiveDataType.Name, "Pat Smith").Split(' ');
+
+        maker.MakeFake(SensitiveDataType.Name, "SMITH, PAT").ShouldBe($"{words[1]}, {words[0]}".ToUpperInvariant());
+    }
+
+    /// <summary>
+    /// A name faked before names used seeds keeps the fake it was given, so new copies still match copies already
+    /// loaded in a test system.
+    /// </summary>
+    [Fact]
+    public void MakeFake_NameStoredBeforeSeeds_KeepsItsFake()
+    {
+        _fakeVault.Add(SensitiveDataType.Name, "PAT SMITH", "Moira Luu");
+
+        CreateMaker().MakeFake(SensitiveDataType.Name, "SMITH, PAT").ShouldBe("LUU, MOIRA");
+    }
+
+    /// <summary>
+    /// A fake name never looks like a name token, not even one handed out later: Masque would turn that token back
+    /// into a real name if the copy were edited through it.
+    /// </summary>
+    [Theory]
+    [InlineData("Zed")]
+    [InlineData("Jennifer")]
+    [InlineData("Pat Smith")]
+    public void CreateFake_Name_IsNeverShapedLikeAToken(string realName)
+    {
+        var rule = new Masque.Core.Fakes.Rules.NameFakeRule();
+        var random = new SeededRandomSource(7);
+
+        for (var i = 0; i < 20_000; i++)
+        {
+            Masque.Core.Rules.NameRule.CouldBeToken(rule.CreateFake(realName, random, 0)).ShouldBeFalse();
+        }
+    }
+
+    /// <summary>
+    /// A one-digit ID column using all ten digits gets ten different fakes. Keeping one digit each can dead-end: the
+    /// last value's only unused fake may be itself. The ID then gets one digit longer instead of failing the file.
+    /// </summary>
+    [Fact]
+    public void MakeFake_EveryOneDigitId_GetsItsOwnFake()
+    {
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var maker = FakeMaker.CreateDefault(new InMemoryTokenVault(), new InMemoryTokenVault(), new SeededRandomSource(seed), TimeProvider.System);
+
+            var fakes = Enumerable.Range(0, 10).Select(id => maker.MakeFake(SensitiveDataType.Identifier, $"{id}")).ToList();
+
+            fakes.Distinct().Count().ShouldBe(10);
+            fakes.ShouldAllBe(fake => fake!.Length <= 2);
+        }
+    }
 }

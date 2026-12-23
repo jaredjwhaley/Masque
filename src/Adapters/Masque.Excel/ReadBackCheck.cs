@@ -13,19 +13,22 @@ internal static class ReadBackCheck
     /// <param name="name">The workbook's file name, for messages.</param>
     /// <param name="saved">The new workbook's content, not yet written to disk.</param>
     /// <param name="expected">Every table as it should now read, in workbook order.</param>
+    /// <param name="firstColumns">
+    /// Each table's first sheet column (1-based). Needed for tables without a header row, whose range can't be read back.
+    /// </param>
     /// <exception cref="TableFileException">
     /// The workbook reads back differently. The message names the sheet, row and column, never a value.
     /// </exception>
-    public static void Verify(string name, byte[] saved, IReadOnlyList<TableData> expected)
+    public static void Verify(string name, byte[] saved, IReadOnlyList<TableData> expected, IReadOnlyList<int>? firstColumns = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(saved);
         ArgumentNullException.ThrowIfNull(expected);
 
-        IReadOnlyList<TableData> actual;
+        IReadOnlyList<SheetRows> actual;
         try
         {
-            actual = [.. ExcelWorkbook.ReadSheets(new MemoryStream(saved, writable: false), name).Select(sheet => sheet.Table)];
+            actual = ExcelWorkbook.ReadSheets(new MemoryStream(saved, writable: false), name);
         }
         catch (ExcelWorkbookException)
         {
@@ -39,7 +42,10 @@ internal static class ReadBackCheck
 
         for (var i = 0; i < expected.Count; i++)
         {
-            Compare(name, expected[i], actual[i]);
+            var sheet = expected[i].HasHeaderRow
+                ? actual[i].WithHeaderRow()
+                : actual[i].WithoutHeaderRow(firstColumns?[i] ?? 1, expected[i].Headers.Count);
+            Compare(name, expected[i], sheet.Table);
         }
     }
 

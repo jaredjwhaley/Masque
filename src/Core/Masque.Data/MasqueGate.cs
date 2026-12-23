@@ -126,10 +126,14 @@ public sealed class MasqueGate : IDisposable
     /// <param name="additionalStandards">
     /// Privacy standards to apply on this connection on top of the policy's; they can only mask more. Null adds none.
     /// </param>
+    /// <param name="fileConfigs">
+    /// For tables loaded from files: the configs <see cref="FirstRowReviewer"/> found, by table name. Null when none.
+    /// </param>
     /// <returns>The wrapper; or <paramref name="connection"/> itself when it is already wrapped.</returns>
     /// <exception cref="NotSupportedException">No dialect handles this kind of connection.</exception>
     public MaskingDbConnection Wrap(
-        DbConnection connection, IEnumerable<SensitiveDataType>? allowRaw = null, IEnumerable<PrivacyStandard>? additionalStandards = null)
+        DbConnection connection, IEnumerable<SensitiveDataType>? allowRaw = null, IEnumerable<PrivacyStandard>? additionalStandards = null,
+        IReadOnlyDictionary<string, TableConfig>? fileConfigs = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
 
@@ -138,20 +142,23 @@ public sealed class MasqueGate : IDisposable
             return wrapped;
         }
 
-        return new MaskingDbConnection(this, connection, Attach(connection), CurrentGrant(allowRaw, additionalStandards));
+        return new MaskingDbConnection(this, connection, Attach(connection, fileConfigs), CurrentGrant(allowRaw, additionalStandards));
     }
 
     /// <summary>Starts Masque's record of a raw connection, using the dialect that handles it.</summary>
     /// <param name="connection">The raw connection, open or not.</param>
+    /// <param name="fileConfigs">Configs already found for tables loaded from files, by table name.</param>
     /// <returns>A new session for the connection.</returns>
     /// <exception cref="NotSupportedException">No dialect handles this kind of connection.</exception>
-    internal MasqueSession Attach(DbConnection connection)
+    internal MasqueSession Attach(DbConnection connection, IReadOnlyDictionary<string, TableConfig>? fileConfigs = null)
     {
         var dialect = _dialects.FirstOrDefault(d => d.Supports(connection))
             ?? throw new NotSupportedException(
                 $"Masque has no dialect for {connection.GetType().Name}. Add one to MasqueOptions.Dialects (for example, new SqliteDialect()).");
 
-        return new MasqueSession(connection, dialect);
+        return fileConfigs is null
+            ? new MasqueSession(connection, dialect)
+            : new MasqueSession(connection, dialect) { FileConfigs = fileConfigs };
     }
 
     /// <summary>
@@ -341,6 +348,76 @@ public sealed class MasqueGate : IDisposable
         {
             return new FakeCopyWriter(GetFakeMaker(), _classifier).Write(file, columnTypes, requirements, copyPath);
         }
+    }
+
+    /// <summary>
+    /// Decides whether the caller may add a column to a table: the policy lets them write, a person has reviewed the
+    /// table, and the header is new and doesn't look like data. Nothing is changed here; save the column, then call
+    /// <see cref="CarryOverReview"/>.
+    /// </summary>
+    /// <param name="connection">A connection this gate wrapped, holding the file's tables.</param>
+    /// <param name="statement">The column to add.</param>
+    /// <returns>The allowed change.</returns>
+    /// <exception cref="QueryRejectedException">The change is refused; the message never quotes the value.</exception>
+    /// <exception cref="ReviewRequiredException">The table's config still needs a person's review.</exception>
+    public AddColumnPlan PlanAddColumn(MaskingDbConnection connection, AddColumnStatement statement)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(statement);
+        if (!ReferenceEquals(connection.Gate, this))
+        {
+            throw new ArgumentException("The connection was wrapped by a different Masque gate.", nameof(connection));
+        }
+
+        if (!_policy.GrantFor(_caller.Current()).CanWrite)
+        {
+            throw new QueryRejectedException("This caller may not write: the Masque policy doesn't allow adding a column for them.");
+        }
+
+        if (connection.State != ConnectionState.Open)
+        {
+            connection.Open();
+        }
+
+        var session = connection.Session;
+        var table = session.FindListed(new TableReference(null, statement.Table)) ?? throw new QueryRejectedException(
+            $"{statement.Table} isn't a table in this file.");
+
+        var pendingConfigs = new List<TableConfig>();
+        var reviewedConfig = _reviewer.Reviewed(session, table, pendingConfigs) ?? throw new ReviewRequiredException(pendingConfigs);
+
+        var headers = TableReviewer.Headers(session, table);
+        if (headers.Any(header => SchemaFingerprint.IsSameHeader(header, statement.Column.Header)))
+        {
+            throw new QueryRejectedException(
+                $"{table.Name} already has a column by that name (capitals, spaces and punctuation don't count). Use UPDATE to change its values.");
+        }
+
+        // Such a header would make the saved file unreadable: Masque would take its header row for data.
+        if (_classifier.LooksLikeSensitiveValue(statement.Column.Header))
+        {
+            throw new QueryRejectedException("The new column's header looks like data, not a column name.");
+        }
+
+        if (statement.Column.Value is string text)
+        {
+            // The new column has no reviewed type, so a token has no column to be turned back in; this refuses it.
+            ResolveWrittenValue(maskedType: null, text);
+        }
+
+        return new AddColumnPlan(table.Name, statement.Column, headers, reviewedConfig);
+    }
+
+    /// <summary>
+    /// Once a planned column is saved, proposes the config its new headers need, with the reviewed categories carried
+    /// over. A person still has to review it, unless one already reviewed a config for these headers.
+    /// </summary>
+    /// <param name="plan">The plan from <see cref="PlanAddColumn"/>.</param>
+    /// <returns>The config for the new headers.</returns>
+    public TableConfig CarryOverReview(AddColumnPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return _reviewer.CarryOver(plan);
     }
 
     /// <inheritdoc />

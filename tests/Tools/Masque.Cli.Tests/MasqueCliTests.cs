@@ -132,14 +132,14 @@ public sealed class MasqueCliTests : IDisposable
     [Fact]
     public void EditedConfig_IsUsedOnAccept()
     {
-        var input = WriteInput("edit.csv", "Notes\nkeep me\n");
+        var input = WriteInput("edit.csv", "Status,Notes\nA,keep me\n");
         Run(input);
 
         // A person reviews the proposed config and marks the column safe.
         var store = new ConfigStore(ConfigFolder);
-        var path = store.PathFor(SchemaFingerprint.Compute(["Notes"]));
+        var path = store.PathFor(SchemaFingerprint.Compute(["Status", "Notes"]));
         var json = JsonNode.Parse(File.ReadAllText(path))!;
-        json["columns"]![0]!["category"] = nameof(SensitiveDataType.Safe);
+        json["columns"]![1]!["category"] = nameof(SensitiveDataType.Safe);
         File.WriteAllText(path, json.ToJsonString());
 
         Run(input, "--accept").ShouldBe(ExitCodes.Success);
@@ -147,16 +147,79 @@ public sealed class MasqueCliTests : IDisposable
         File.ReadAllText(CliOptions.DefaultOutputPath(input)).ShouldContain("keep me");
     }
 
-    [Fact]
-    public void FirstRowLooksLikeData_RefusesWithoutEchoingIt()
+    private const string NoHeaderRows = "Maria,Lopez,900-12-3456,38.5\nBeatriz,Nguyen,900-12-3457,40\n";
+
+    private string ConfigText => string.Concat(Directory.GetFiles(ConfigFolder).Select(File.ReadAllText));
+
+    private void AnswerFirstRow(string answer)
     {
-        var input = WriteInput("noheader.csv", $"{Ssn},{Email}\n987-65-4321,lee@example.org\n");
+        foreach (var file in Directory.GetFiles(ConfigFolder))
+        {
+            File.WriteAllText(file, File.ReadAllText(file).Replace("\"Unanswered\"", $"\"{answer}\"", StringComparison.Ordinal));
+        }
+    }
 
-        Run(input, "--accept").ShouldBe(ExitCodes.Error);
+    /// <summary>
+    /// A first row that may be data is neither printed, saved nor written out. The person is asked, and --accept alone
+    /// doesn't answer for them.
+    /// </summary>
+    [Fact]
+    public void FirstRowMayBeData_AsksWithoutPrintingIt()
+    {
+        var input = WriteInput("noheader.csv", NoHeaderRows);
 
-        _standardError.ToString().ShouldContain("header");
-        AllConsoleText.ShouldNotContain(Ssn);
-        AllConsoleText.ShouldNotContain(Email);
+        Run(input).ShouldBe(ExitCodes.NeedsReview);
+        Run(input, "--accept").ShouldBe(ExitCodes.NeedsReview);
+
+        AllConsoleText.ShouldContain("Column1");
+        AllConsoleText.ShouldContain("firstRow");
+        foreach (var value in new[] { "Maria", "Lopez", "900-12-3456", "38.5" })
+        {
+            AllConsoleText.ShouldNotContain(value);
+            ConfigText.ShouldNotContain(value);
+        }
+
+        File.Exists(CliOptions.DefaultOutputPath(input)).ShouldBeFalse();
+    }
+
+    /// <summary>Answered "Data", the first row is masked and counted like the others, in both kinds of copy.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FirstRowIsData_IsMaskedLikeTheOthers(bool fake)
+    {
+        var input = WriteInput("noheader.csv", NoHeaderRows);
+        Run(input);
+        AnswerFirstRow("Data");
+        string[] extra = fake ? ["--fake", "--fakes", Path.Combine(_folder, "fakes.db")] : [];
+
+        Run([input, "--accept", .. extra]).ShouldBe(ExitCodes.Success, AllConsoleText);
+
+        AllConsoleText.ShouldContain("2 rows");
+        var lines = File.ReadAllLines(Path.Combine(_folder, fake ? "noheader.fake.csv" : "noheader.masque.csv"));
+        lines.Length.ShouldBe(2);
+
+        // Whole cells are compared, because a fake such as "Mariam" may contain the real name.
+        lines[0].Split(',').ShouldNotContain("Maria");
+        lines[0].ShouldNotContain("900-12-3456");
+        AllConsoleText.ShouldNotContain("Maria");
+    }
+
+    /// <summary>Answered "Headers", the names are shown, but their categories still need a look of their own.</summary>
+    [Fact]
+    public void FirstRowIsHeaders_ShowsThemAndStopsForReview()
+    {
+        var input = WriteInput("odd.csv", "Zorbex,Quill\nMaria,38\n");
+        Run(input);
+        AllConsoleText.ShouldNotContain("Zorbex");
+        AnswerFirstRow("Headers");
+
+        Run(input, "--accept").ShouldBe(ExitCodes.NeedsReview);
+        AllConsoleText.ShouldContain("Zorbex");
+        File.Exists(CliOptions.DefaultOutputPath(input)).ShouldBeFalse();
+
+        Run(input, "--accept").ShouldBe(ExitCodes.Success, AllConsoleText);
+        File.ReadAllLines(CliOptions.DefaultOutputPath(input))[0].ShouldBe("Zorbex,Quill");
     }
 
     [Fact]
@@ -226,5 +289,44 @@ public sealed class MasqueCliTests : IDisposable
         Run(input, "--fake", "--fakes", Path.Combine(_folder, "fakes.db"), "--accept").ShouldBe(ExitCodes.Error);
 
         File.ReadAllText(copyPath).ShouldBe("keep me\n");
+    }
+
+    /// <summary>
+    /// A relative path with a folder in it ("exports\people.csv") works for the input and for --out, both read from the
+    /// current folder. It used to be refused as "not in the same folder". The folder must be below the current one:
+    /// a path that climbs to the drive root with ".." hides the bug.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "people.fake.csv")]
+    [InlineData("made-up.fake.csv", "made-up.fake.csv")]
+    public void Fake_RelativePaths_AreReadFromTheCurrentFolder(string? outputName, string expectedName)
+    {
+        var relativeFolder = $"relative-{Guid.NewGuid():N}";
+        Directory.CreateDirectory(relativeFolder);
+        try
+        {
+            var input = Path.Combine(relativeFolder, "people.csv");
+            File.Copy(StandardInput(), input);
+            string[] outputArguments = outputName is null ? [] : ["--out", Path.Combine(relativeFolder, outputName)];
+
+            Run([input, "--fake", "--fakes", Path.Combine(_folder, "fakes.db"), "--accept", .. outputArguments])
+                .ShouldBe(ExitCodes.Success, AllConsoleText);
+
+            File.Exists(Path.Combine(relativeFolder, expectedName)).ShouldBeTrue();
+        }
+        finally
+        {
+            Directory.Delete(relativeFolder, recursive: true);
+        }
+    }
+
+    /// <summary>A bare --out file name still means "beside the input", wherever the command is run from.</summary>
+    [Fact]
+    public void Fake_BareOutputName_WritesBesideTheInput()
+    {
+        Run(StandardInput(), "--fake", "--fakes", Path.Combine(_folder, "fakes.db"), "--accept", "--out", "bare.fake.csv")
+            .ShouldBe(ExitCodes.Success, AllConsoleText);
+
+        File.Exists(Path.Combine(_folder, "bare.fake.csv")).ShouldBeTrue();
     }
 }

@@ -9,6 +9,12 @@ namespace Masque.Core.Tables;
 /// <param name="Rows">Data rows. A row may be shorter than the header; missing cells count as null.</param>
 public sealed record TableData(string Name, IReadOnlyList<string> Headers, IReadOnlyList<IReadOnlyList<string?>> Rows)
 {
+    /// <summary>
+    /// Whether the file has a header row. When it doesn't, <see cref="Headers"/> holds <see cref="HeaderRow.PositionNames"/>
+    /// and <see cref="Rows"/> starts with the file's first row; writers must then write no header.
+    /// </summary>
+    public bool HasHeaderRow { get; init; } = true;
+
     /// <summary>Turns the first rows into one list of values per column, the shape column detection needs.</summary>
     /// <param name="maxRows">Most rows to sample.</param>
     /// <returns>For each header, its values from the sampled rows (null where a row is short).</returns>

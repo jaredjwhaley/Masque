@@ -5,13 +5,13 @@ public enum FakeRuleKind
 {
     /// <summary>
     /// The fake itself is stored in the fakes vault, and no two real values share one. For values a test system may
-    /// join on or count (SSN, name, email, identifiers), so two people never merge into one.
+    /// join on or count (SSN, email, identifiers), so two people never merge into one.
     /// </summary>
     Stored,
 
     /// <summary>
     /// A random seed is stored per real value and the fake is computed from it, so many real values may share a fake
-    /// (two people born in the same month of the same year, two people in one city). For values that aren't keys.
+    /// (two people named Pat, two people in one city). For values that aren't keys.
     /// </summary>
     Seeded,
 
@@ -58,7 +58,8 @@ public interface IFakeRule
 
     /// <summary>
     /// Lays a stored fake out like one spelling of the real value: dashes where it has dashes, capitals where it has
-    /// capitals. Only called for <see cref="FakeRuleKind.Stored"/> rules.
+    /// capitals. Called for <see cref="FakeRuleKind.Stored"/> rules, and for a finished fake stored before its rule
+    /// became <see cref="FakeRuleKind.Seeded"/>.
     /// </summary>
     /// <param name="storedFake">The fake as stored, in the rule's canonical layout.</param>
     /// <param name="rawValue">The spelling being replaced.</param>

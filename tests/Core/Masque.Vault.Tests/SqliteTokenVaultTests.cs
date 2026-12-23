@@ -124,4 +124,40 @@ public sealed class SqliteTokenVaultTests : TokenVaultContractTests, IDisposable
 
         _vault = SqliteTokenVault.Open(_file.Path, _alice);
     }
+
+    /// <summary>A closed batch is in the file, even when the work around it failed.</summary>
+    [Fact]
+    public void BeginBatch_WorkFails_ValuesAreStillSaved()
+    {
+        Should.Throw<IOException>(() =>
+        {
+            using var batch = _vault.BeginBatch();
+            _vault.Add(SensitiveDataType.Ssn, "123456789", "900-11-2222");
+            throw new IOException("disk full");
+        });
+
+        Reopen();
+        _vault.ContainsToken(SensitiveDataType.Ssn, "900-11-2222").ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// A batch saves as it goes, every <see cref="SqliteTokenVault.BatchSize"/> writes, so another Masque process isn't
+    /// locked out for a whole file. Until then the values are only this vault's.
+    /// </summary>
+    [Fact]
+    public void BeginBatch_FullBatch_IsSavedBeforeItCloses()
+    {
+        using var other = SqliteTokenVault.Open(_file.Path, _alice);
+        using var batch = _vault.BeginBatch();
+
+        for (var i = 0; i < SqliteTokenVault.BatchSize - 1; i++)
+        {
+            _vault.Add(SensitiveDataType.Identifier, $"real-{i}", $"fake-{i}");
+        }
+
+        other.ContainsToken(SensitiveDataType.Identifier, "fake-0").ShouldBeFalse();
+        _vault.Add(SensitiveDataType.Identifier, "real-last", "fake-last");
+        other.ContainsToken(SensitiveDataType.Identifier, "fake-0").ShouldBeTrue();
+        other.Add(SensitiveDataType.Identifier, "real-other", "fake-other");
+    }
 }

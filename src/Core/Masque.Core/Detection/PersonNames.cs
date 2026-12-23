@@ -55,6 +55,25 @@ internal static class PersonNames
             && (ReferenceLists.Surnames.Contains(last) || ReferenceLists.FirstNames.Contains(last));
     }
 
+    /// <summary>
+    /// Whether text could be a name in any order: every word is a known first or last name. Looser than
+    /// <see cref="IsPersonName"/>, for places where a wrong yes only costs a question.
+    /// </summary>
+    /// <param name="value">One value.</param>
+    /// <returns><see langword="true"/> when it could be a person's name.</returns>
+    public static bool MayBeName(string value)
+    {
+        if (IsPersonName(value))
+        {
+            return true;
+        }
+
+        var words = value.Split([' ', ',', '.'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(word => word.Length > 1 && !TitlesAndCredentials.Contains(word))
+            .ToList();
+        return words.Count > 0 && words.All(word => ReferenceLists.Surnames.Contains(word) || ReferenceLists.FirstNames.Contains(word));
+    }
+
     /// <summary>Letters, apostrophes and hyphens only (O'Neil, Smith-Jones).</summary>
     private static bool IsNameWord(string word) => word.All(c => char.IsLetter(c) || c is '\'' or '-');
 }

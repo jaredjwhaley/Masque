@@ -85,7 +85,16 @@ public sealed class CachingTokenVault : ITokenVault
     {
         lock (_lock)
         {
-            _inner.Add(category, normalizedValue, token);
+            try
+            {
+                _inner.Add(category, normalizedValue, token);
+            }
+            catch
+            {
+                Forget();
+                throw;
+            }
+
             Remember(category, normalizedValue, token);
         }
     }
@@ -105,7 +114,16 @@ public sealed class CachingTokenVault : ITokenVault
             }
 
             // Write through first: if the inner vault refuses (unknown token), the cache must not claim the spelling.
-            _inner.AddSpelling(category, token, spelling);
+            try
+            {
+                _inner.AddSpelling(category, token, spelling);
+            }
+            catch
+            {
+                Forget();
+                throw;
+            }
+
             spellings.Add(spelling);
         }
     }
@@ -116,6 +134,46 @@ public sealed class CachingTokenVault : ITokenVault
         lock (_lock)
         {
             return [.. CachedSpellings(category, token)];
+        }
+    }
+
+    /// <inheritdoc />
+    public IDisposable BeginBatch()
+    {
+        lock (_lock)
+        {
+            return new Batch(this, _inner.BeginBatch());
+        }
+    }
+
+    /// <summary>
+    /// Empties the cache. After a failed write or save, entries the inner vault accepted earlier in the same batch may
+    /// be gone, and the cache must not keep handing them out.
+    /// </summary>
+    private void Forget()
+    {
+        _tokensByValue.Clear();
+        _valuesByToken.Clear();
+        _spellingsByToken.Clear();
+    }
+
+    /// <summary>The inner vault's batch, closed under this vault's lock.</summary>
+    private sealed class Batch(CachingTokenVault vault, IDisposable innerBatch) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (vault._lock)
+            {
+                try
+                {
+                    innerBatch.Dispose();
+                }
+                catch
+                {
+                    vault.Forget();
+                    throw;
+                }
+            }
         }
     }
 
@@ -174,6 +232,13 @@ public sealed class CachingTokenVault : ITokenVault
             }
 
             _nodes[key] = _order.AddFirst((key, value));
+        }
+
+        /// <summary>Drops every entry.</summary>
+        public void Clear()
+        {
+            _nodes.Clear();
+            _order.Clear();
         }
     }
 }

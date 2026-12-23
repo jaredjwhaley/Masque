@@ -76,46 +76,50 @@ public sealed class FakeCopyWriter(FakeMaker maker, ColumnClassifier classifier)
         var rowCount = 0;
         var changesPerTable = new List<TableChanges>(file.Tables.Count);
 
-        for (var tableIndex = 0; tableIndex < file.Tables.Count; tableIndex++)
+        // Closed (saved) before the copy is written: a copy must never hold a fake the vault could forget.
+        using (_maker.BeginBatch())
         {
-            var table = file.Tables[tableIndex];
-            var types = columnTypes[tableIndex];
-            var updates = new List<CellChange>();
-
-            for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+            for (var tableIndex = 0; tableIndex < file.Tables.Count; tableIndex++)
             {
-                var row = table.Rows[rowIndex];
-                for (var columnIndex = 0; columnIndex < row.Count; columnIndex++)
+                var table = file.Tables[tableIndex];
+                var types = columnTypes[tableIndex];
+                var updates = new List<CellChange>();
+
+                for (var rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
                 {
-                    var realValue = row[columnIndex];
-                    if (string.IsNullOrWhiteSpace(realValue))
+                    var row = table.Rows[rowIndex];
+                    for (var columnIndex = 0; columnIndex < row.Count; columnIndex++)
                     {
-                        continue;
-                    }
+                        var realValue = row[columnIndex];
+                        if (string.IsNullOrWhiteSpace(realValue))
+                        {
+                            continue;
+                        }
 
-                    // A column the config doesn't list is unknown, so it is faked as free text (fail closed).
-                    var columnType = columnIndex < types.Count ? types[columnIndex] : SensitiveDataType.FreeText;
-                    var typeToFake = TypeToFake(columnType, realValue, requirements, out var isStray);
-                    if (typeToFake is not { } fakeType)
-                    {
-                        continue;
-                    }
+                        // A column the config doesn't list is unknown, so it is faked as free text (fail closed).
+                        var columnType = columnIndex < types.Count ? types[columnIndex] : SensitiveDataType.FreeText;
+                        var typeToFake = TypeToFake(columnType, realValue, requirements, out var isStray);
+                        if (typeToFake is not { } fakeType)
+                        {
+                            continue;
+                        }
 
-                    var fake = _maker.MakeFake(fakeType, realValue);
-                    if (string.Equals(fake, realValue, StringComparison.Ordinal))
-                    {
-                        // Only a grouped type keeps its value (an age under 90); nothing is written for it.
-                        continue;
-                    }
+                        var fake = _maker.MakeFake(fakeType, realValue);
+                        if (string.Equals(fake, realValue, StringComparison.Ordinal))
+                        {
+                            // Only a grouped type keeps its value (an age under 90); nothing is written for it.
+                            continue;
+                        }
 
-                    updates.Add(new CellChange(rowIndex, columnIndex, TypedLike(realValue, fake)));
-                    fakedCellCounts[fakeType] = fakedCellCounts.GetValueOrDefault(fakeType) + 1;
-                    strayValuesFaked += isStray ? 1 : 0;
+                        updates.Add(new CellChange(rowIndex, columnIndex, TypedLike(realValue, fake)));
+                        fakedCellCounts[fakeType] = fakedCellCounts.GetValueOrDefault(fakeType) + 1;
+                        strayValuesFaked += isStray ? 1 : 0;
+                    }
                 }
-            }
 
-            rowCount += table.Rows.Count;
-            changesPerTable.Add(new TableChanges(updates, [], []));
+                rowCount += table.Rows.Count;
+                changesPerTable.Add(new TableChanges(updates, [], []));
+            }
         }
 
         var savedPath = file.SaveCopy(changesPerTable, copyPath);

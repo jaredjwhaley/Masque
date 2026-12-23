@@ -3,6 +3,7 @@ using System.Text;
 using Masque.Core;
 using Masque.Core.Config;
 using Masque.Core.Tables;
+using Masque.Data;
 using Masque.Data.Masking;
 
 namespace Masque.Mcp;
@@ -28,11 +29,11 @@ public static class ReplyFormatter
         foreach (var table in tables)
         {
             text.AppendLine();
-            text.AppendLine(CultureInfo.InvariantCulture, $"{table.Table} ({(table.Config.ReviewedByPerson ? "reviewed" : "needs review")})");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{table.Table} ({(table.Config.IsReady ? "reviewed" : "needs review")}{FirstRowNote(table.Config)})");
             AppendColumns(text, table.Config);
         }
 
-        var pendingTables = tables.Where(t => !t.Config.ReviewedByPerson).ToList();
+        var pendingTables = tables.Where(t => !t.Config.IsReady).ToList();
         if (pendingTables.Count > 0)
         {
             text.AppendLine();
@@ -55,7 +56,7 @@ public static class ReplyFormatter
         foreach (var table in tables)
         {
             text.AppendLine();
-            text.AppendLine(CultureInfo.InvariantCulture, $"{table.Table} (proposed)");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{table.Table} (proposed{FirstRowNote(table.Config)})");
             AppendColumns(text, table.Config);
         }
 
@@ -114,16 +115,7 @@ public static class ReplyFormatter
             string.Create(CultureInfo.InvariantCulture, $"{source}: {Count(Math.Max(rowsChanged, 0), "row")} changed."));
         foreach (var file in saved)
         {
-            if (file.CopiedFrom is not null)
-            {
-                text.Append(CultureInfo.InvariantCulture,
-                    $" Saved a copy as {file.Path}; {Path.GetFileName(file.CopiedFrom)} was not changed.");
-            }
-            else
-            {
-                text.Append(CultureInfo.InvariantCulture,
-                    $" Saved {file.Path}; its previous version is in {Path.GetFileName(file.BackupPath)} in the same folder.");
-            }
+            AppendSavedFile(text, file);
         }
 
         if (copyRequested && saved.Count == 0)
@@ -131,6 +123,46 @@ public static class ReplyFormatter
             text.Append(" Nothing in the file changed, so no copy was saved.");
         }
 
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// Reports an added column: how many rows it covers, the file saved, and whether a person must review the file's new
+    /// config. Never the value.
+    /// </summary>
+    /// <param name="source">The source's display name.</param>
+    /// <param name="plan">The column that was added.</param>
+    /// <param name="rowCount">How many data rows the table has.</param>
+    /// <param name="saved">The file saved.</param>
+    /// <param name="config">The config for the new headers, or null when it couldn't be prepared.</param>
+    /// <returns>The reply text.</returns>
+    public static string ColumnAdded(string source, AddColumnPlan plan, int rowCount, SavedFile saved, TableConfig? config)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(saved);
+
+        var text = new StringBuilder(string.Create(CultureInfo.InvariantCulture,
+            $"{source}: added column {plan.Column.Header} to {plan.Table}, {Count(rowCount, "row")}."));
+        AppendSavedFile(text, saved);
+        text.AppendLine();
+        if (config is null)
+        {
+            text.Append("The config for the new columns couldn't be prepared; Masque will ask for a full review when the file is next read.");
+            return text.ToString();
+        }
+
+        if (config.Config.ReviewedByPerson)
+        {
+            text.Append("These columns were already reviewed, so the file is ready to query.");
+            return text.ToString();
+        }
+
+        text.AppendLine();
+        text.AppendLine(CultureInfo.InvariantCulture,
+            $"The new column changes the table's config, so a person must review it. Unless this config existed before, only {plan.Column.Header} is new:");
+        AppendColumns(text, config.Config);
+        text.AppendLine();
+        AppendReviewSteps(text, [config]);
         return text.ToString();
     }
 
@@ -175,6 +207,14 @@ public static class ReplyFormatter
         _ => "computed: numbers shown, text masked",
     };
 
+    /// <summary>Why a table's columns are named by position, when they are.</summary>
+    private static string FirstRowNote(MaskConfig config) => config.FirstRow switch
+    {
+        FirstRowKind.Unanswered => "; its first row may be data, so it isn't shown and columns are named by position",
+        FirstRowKind.Data => "; no header row, so columns are named by position",
+        _ => string.Empty,
+    };
+
     private static void AppendColumns(StringBuilder text, MaskConfig config)
     {
         var width = config.Columns.Count == 0 ? 0 : config.Columns.Max(cell => cell.Header.Length);
@@ -184,8 +224,36 @@ public static class ReplyFormatter
         }
     }
 
-    private static void AppendReviewSteps(StringBuilder text, IEnumerable<TableConfig> tables)
+    private static void AppendSavedFile(StringBuilder text, SavedFile file)
     {
+        if (file.CopiedFrom is not null)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" Saved a copy as {file.Path}; {Path.GetFileName(file.CopiedFrom)} was not changed.");
+        }
+        else
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $" Saved {file.Path}; its previous version is in {Path.GetFileName(file.BackupPath)} in the same folder.");
+        }
+    }
+
+    private static void AppendReviewSteps(StringBuilder text, IReadOnlyCollection<TableConfig> tables)
+    {
+        var questions = tables.Where(table => table.Config.FirstRow == FirstRowKind.Unanswered).ToList();
+        if (questions.Count > 0)
+        {
+            text.AppendLine("Masque can't tell whether the first row of these tables is column names or data. Ask the user to look at the file");
+            text.AppendLine("themselves and set \"firstRow\" in the config to \"Data\" (there is no header row) or \"Headers\" (they are column names):");
+            foreach (var table in questions)
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"  {table.Table}: {table.ConfigPath}");
+            }
+
+            text.AppendLine("With \"Data\", they review the categories below in the same file. With \"Headers\", Masque then shows the names for review.");
+            text.AppendLine();
+        }
+
         text.AppendLine("A person must review these before Masque returns rows. Ask the user to open each file below,");
         text.AppendLine($"check every column's category ({string.Join(", ", Enum.GetNames<SensitiveDataType>())}),");
         text.AppendLine("change any that are wrong, set \"reviewedByPerson\": true and save. Then run the query again.");

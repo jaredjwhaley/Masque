@@ -22,6 +22,8 @@ public sealed class MasqueTools(MasqueToolService service)
         (Name, Ssn, Email, Money, Code, ...). Shows no data values. Call this first for any CSV, Excel, SQLite or
         SQL Server data that may hold personal or health information, instead of reading the file directly.
         A table seen for the first time gets a proposed config that the user must review before queries return rows.
+        If a file's first row may be data instead of column names, the row is not shown: columns are named Column1,
+        Column2, ... and the user must say which it is. Never answer that question or guess the names yourself.
         """)]
     public CallToolResult Describe(
         [Description("A named source from the user's Masque sources.json, or a full path to a .csv, .tsv, .xlsx, .xlsm, .xlsb, .xls, .db or .sqlite file, or to a folder of CSV and Excel files (each file is a table).")]
@@ -77,11 +79,14 @@ public sealed class MasqueTools(MasqueToolService service)
         to write the result to a new file in the same folder instead (it must not exist and keeps the source's
         extension); the source file is not changed. Excel saves need .xlsx and refuse formula cells, charts and
         pivot tables.
+        A CSV or Excel file missing a column can be given one, holding the same value in every data row:
+        ALTER TABLE Sheet1 ADD COLUMN PayDate DEFAULT '2026-12-25'. The value is one literal or NULL; quote a header
+        with spaces ("Pay Date"). The new column needs a person's review before the saved file can be queried.
         Always confirm the exact statement and file with the user before calling this tool.
         """)]
     public CallToolResult Execute(
         [Description("Same as masque_describe's source.")] string source,
-        [Description("One INSERT, UPDATE or DELETE statement.")] string sql,
+        [Description("One INSERT, UPDATE or DELETE statement, or ALTER TABLE ... ADD COLUMN ... DEFAULT ... for a CSV or Excel file.")] string sql,
         [Description("Optional, for a single CSV or Excel file: the new file's name (for example \"export-2026-11-27.xlsx\") or its full path in the source's folder. Leave out to save over the source with a backup.")]
         string? saveAs = null) =>
         ToResult(service.Execute(source, sql, saveAs));

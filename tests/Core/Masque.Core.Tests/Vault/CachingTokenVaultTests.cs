@@ -138,6 +138,8 @@ public class CachingTokenVaultTests
 
         public void Add(SensitiveDataType category, string normalizedValue, string token) => _vault.Add(category, normalizedValue, token);
 
+        public IDisposable BeginBatch() => _vault.BeginBatch();
+
         public void AddSpelling(SensitiveDataType category, string token, string spelling)
         {
             SpellingWrites++;

@@ -46,4 +46,25 @@ public sealed class NameRule : ITokenRule
         // The plain lists run out in large files; a suffix of 1-9999 widens the space by about 10,000 times.
         return attempt < PlainNameAttempts ? name : $"{name} {1 + random.Next(9999)}";
     }
+
+    /// <summary>
+    /// Whether this rule could produce a text as a token, now or later, whatever its capitals: a listed first or last
+    /// name, or a listed first name then a listed last name. Fake names avoid these. The numbered form is left out,
+    /// since fake names hold no digits.
+    /// </summary>
+    /// <param name="name">A name in "First Last" order.</param>
+    /// <returns><see langword="true"/> when the text could be a name token.</returns>
+    internal static bool CouldBeToken(string name)
+    {
+        var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length switch
+        {
+            1 => IsListed(FirstNames, words[0]) || IsListed(LastNames, words[0]),
+            2 => IsListed(FirstNames, words[0]) && IsListed(LastNames, words[1]),
+            _ => false,
+        };
+    }
+
+    /// <summary>Whether a list holds a word, ignoring case.</summary>
+    private static bool IsListed(string[] list, string word) => list.Contains(word, StringComparer.OrdinalIgnoreCase);
 }

@@ -13,6 +13,11 @@ public sealed partial class StreetAddressDetector() : SensitiveDataDetector(
     shapeDescription: "street addresses",
     shapeFlagsSingleValues: false)
 {
+    /// <summary>Whether a value is a house number and street.</summary>
+    /// <param name="value">One value.</param>
+    /// <returns><see langword="true"/> when it has the shape of a street address.</returns>
+    public static bool IsStreetAddress(string? value) => value is not null && Shape().IsMatch(value.Trim());
+
     // Reading the pattern left to right:
     //   ^\d+[a-z]?(?:-\d+)?   a house number such as 123, 12B or 45-10
     //   \s+[a-z0-9][^,]*?\s+  at least one word of street name ("W Park"), so "10 Ct" (a count) doesn't match

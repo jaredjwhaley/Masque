@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using ClosedXML.Excel;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
+using Masque.Core.Config;
 using Masque.Core;
 using Masque.Vault.Tests.TestSupport;
 using Microsoft.Data.Sqlite;
@@ -779,19 +780,6 @@ public sealed class MasqueToolServiceTests : IDisposable
         reply.Text.ShouldContain("nope");
     }
 
-    /// <summary>A file whose first row is data (no header row) is refused without printing that row.</summary>
-    [Fact]
-    public void Describe_HeaderlessFile_IsRefusedWithoutValues()
-    {
-        var path = Path.Combine(_data, "raw.csv");
-        File.WriteAllText(path, $"{Ssn},{Email}\n987-65-4321,lee@example.org\n");
-
-        var reply = _service.Describe(path);
-
-        reply.IsError.ShouldBeTrue();
-        ShouldHoldNoRealValues(reply);
-    }
-
     /// <summary>
     /// A fake copy of a reviewed CSV: the copy sits beside the source as people.fake.csv with every sensitive value
     /// replaced by a fake and the pay amounts kept; the source is unchanged; the reply gives the copy's name and
@@ -884,6 +872,463 @@ public sealed class MasqueToolServiceTests : IDisposable
         var reply = _service.FakeCopy("clinic");
 
         reply.IsError.ShouldBeTrue();
+        ShouldHoldNoRealValues(reply);
+    }
+
+    private const string AddCheckDate = "ALTER TABLE Export ADD COLUMN CheckDate DEFAULT '2026-12-25'";
+
+    /// <summary>
+    /// Adding a column with saveAs writes true dates to a copy, leaves the source alone, and replies with counts and
+    /// files only. The copy's config carries the reviewed categories over but waits for a person.
+    /// </summary>
+    [Fact]
+    public void Execute_AddColumn_SaveAs_WritesACopyThatAwaitsReview()
+    {
+        var path = PayrollWorkbook();
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        Reviewed(service, path, ("Hours", SensitiveDataType.Safe));
+        var before = File.ReadAllBytes(path);
+
+        var reply = service.Execute(path, AddCheckDate, saveAs: "copy.xlsx");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("3 rows");
+        reply.Text.ShouldContain("copy.xlsx");
+        reply.Text.ShouldNotContain("2026-12-25");
+        ShouldHoldNoPayrollValues(reply);
+        File.ReadAllBytes(path).ShouldBe(before);
+        var copy = Path.Combine(_data, "copy.xlsx");
+        using (var workbook = new XLWorkbook(copy))
+        {
+            workbook.Worksheet("Export").Cell("E4").GetDateTime().ShouldBe(new DateTime(2026, 12, 25));
+        }
+
+        var waiting = service.Query(copy, "SELECT Hours, CheckDate FROM Export", 10);
+        waiting.Text.ShouldContain("No rows returned");
+        waiting.Text.ShouldContain("NEW, please check");
+        waiting.Text.ShouldContain("carried over");
+
+        ReviewAllConfigs();
+        LastRow(service.Query(copy, "SELECT Hours, CheckDate FROM Export", 10)).ShouldBe("| 38 | 2026-12-25 |");
+    }
+
+    /// <summary>Without saveAs a CSV is replaced and its previous version kept beside it.</summary>
+    [Fact]
+    public void Execute_AddColumn_OnCsv_SavesWithABackup()
+    {
+        var path = PeopleCsv();
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        Reviewed(service, path);
+        var before = File.ReadAllText(path);
+
+        var reply = service.Execute(path, "ALTER TABLE people ADD COLUMN CheckDate DEFAULT '2026-12-25'");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        ShouldHoldNoRealValues(reply);
+        File.ReadAllLines(path)[0].ShouldEndWith(",Notes,CheckDate");
+        File.ReadAllLines(path)[2].ShouldEndWith(",2026-12-25");
+        Directory.GetFiles(_data).Single(file => file != path).ShouldSatisfyAllConditions(backup => File.ReadAllText(backup).ShouldBe(before));
+    }
+
+    /// <summary>When the new headers already have a reviewed config, it is used and no new review is asked for.</summary>
+    [Fact]
+    public void Execute_AddColumn_HeadersAlreadyReviewed_NeedsNoReview()
+    {
+        var path = PayrollWorkbook();
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        Reviewed(service, path);
+        service.Execute(path, AddCheckDate, saveAs: "first.xlsx");
+        ReviewAllConfigs();
+
+        var reply = service.Execute(path, AddCheckDate, saveAs: "second.xlsx");
+
+        reply.Text.ShouldContain("already reviewed");
+        reply.Text.ShouldNotContain("reviewedByPerson");
+    }
+
+    /// <summary>
+    /// Refused with nothing saved and no new config: a policy without writes, a header the table has (ignoring case,
+    /// spaces and punctuation), a header that looks like data, an unknown table, and databases.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "ALTER TABLE Export ADD COLUMN CheckDate DEFAULT '2026-12-25'", "may not write")]
+    [InlineData(true, "ALTER TABLE Export ADD COLUMN \" pay date \" DEFAULT '2026-12-25'", "already has a column")]
+    [InlineData(true, "ALTER TABLE Export ADD COLUMN \"900-44-4444\" DEFAULT '2026-12-25'", "looks like data")]
+    [InlineData(true, "ALTER TABLE Missing ADD COLUMN CheckDate DEFAULT '2026-12-25'", "Missing")]
+    [InlineData(true, "ALTER TABLE Export DROP COLUMN Hours", "ADD COLUMN")]
+    public void Execute_AddColumn_NotAllowed_ChangesNothing(bool canWrite, string sql, string expected)
+    {
+        var path = PayrollWorkbook();
+        Reviewed(_service, path);
+        using var service = canWrite ? ServiceWithPolicy(AssistantCanWrite) : NewService();
+        var before = File.ReadAllBytes(path);
+        var configs = Directory.GetFiles(Path.Combine(_folder, "configs")).Length;
+
+        var reply = service.Execute(path, sql);
+
+        reply.IsError.ShouldBeTrue(reply.Text);
+        reply.Text.ShouldContain(expected);
+        reply.Text.ShouldNotContain("2026-12-25");
+        reply.Text.ShouldNotContain("900-44-4444");
+        File.ReadAllBytes(path).ShouldBe(before);
+        Directory.GetFiles(_data).ShouldHaveSingleItem();
+        Directory.GetFiles(Path.Combine(_folder, "configs")).Length.ShouldBe(configs);
+    }
+
+    /// <summary>A token as the value is refused: it would be stored as a fake, in a column with no reviewed type yet.</summary>
+    [Fact]
+    public void Execute_AddColumn_TokenValue_IsRefused()
+    {
+        var path = PayrollWorkbook();
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        Reviewed(service, path);
+        var token = LastRow(service.Query(path, "SELECT Ssn FROM Export", 10)).Trim('|', ' ');
+
+        var reply = service.Execute(path, $"ALTER TABLE Export ADD COLUMN Ssn2 DEFAULT '{token}'");
+
+        reply.IsError.ShouldBeTrue();
+        reply.Text.ShouldContain("token");
+        reply.Text.ShouldNotContain(token);
+        Directory.GetFiles(_data).ShouldHaveSingleItem();
+    }
+
+    /// <summary>The table's current config must be reviewed first, and databases are left to their own tools.</summary>
+    [Fact]
+    public void Execute_AddColumn_UnreviewedOrDatabase_ChangesNothing()
+    {
+        var path = PayrollWorkbook();
+        ClinicSource();
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+
+        service.Execute(path, AddCheckDate).Text.ShouldContain("not yet been told");
+        Directory.GetFiles(_data, "export*").ShouldHaveSingleItem();
+
+        var reply = service.Execute("clinic", "ALTER TABLE patients ADD COLUMN CheckDate DEFAULT NULL");
+        reply.IsError.ShouldBeTrue();
+        reply.Text.ShouldContain("CSV or Excel");
+    }
+
+    /// <summary>masque_query points an ALTER to masque_execute instead of running it.</summary>
+    [Fact]
+    public void Query_AddColumn_PointsToExecute()
+    {
+        var reply = _service.Query(PayrollWorkbook(), AddCheckDate, 10);
+
+        reply.IsError.ShouldBeTrue();
+        reply.Text.ShouldContain("masque_execute");
+    }
+
+    private const string NextFirstName = "Beatriz";
+
+    /// <summary>A CSV with no header row (made-up values). The first row is a person like any other.</summary>
+    private string NoHeaderCsv(string name = "roster 2026-12-18.csv", string firstRow = "Maria,Lopez,900-12-3456,38.5", string? folder = null)
+    {
+        var path = Path.Combine(Directory.CreateDirectory(folder ?? _data).FullName, name);
+        File.WriteAllText(path, $"{firstRow}\n{NextFirstName},Nguyen,900-12-3457,40\nMaria,Garcia,900-12-3458,12.25\n");
+        return path;
+    }
+
+    /// <summary>
+    /// Answers the open first-row questions (only the one about <paramref name="fileName"/> when given) and marks them
+    /// reviewed, standing in for the person.
+    /// </summary>
+    private void AnswerFirstRow(string answer, string fileName = "")
+    {
+        foreach (var file in Directory.GetFiles(Path.Combine(_folder, "configs"), "*.json"))
+        {
+            var json = JsonNode.Parse(File.ReadAllText(file))!;
+            if (json["firstRow"]?.GetValue<string>() == "Unanswered"
+                && json["firstRowFile"]!.GetValue<string>().StartsWith(fileName, StringComparison.Ordinal))
+            {
+                json["firstRow"] = answer;
+                json["reviewedByPerson"] = true;
+                File.WriteAllText(file, json.ToJsonString());
+            }
+        }
+    }
+
+    /// <summary>The name a CSV file's table has in SQL: anything but letters and digits becomes an underscore.</summary>
+    private static string SqlTable(string path) =>
+        string.Concat(Path.GetFileNameWithoutExtension(path).Select(character => char.IsLetterOrDigit(character) ? character : '_'));
+
+    /// <summary>Everything Masque saved in the config folder, file names included.</summary>
+    private string SavedConfigs() => string.Join('\n', Directory.GetFiles(Path.Combine(_folder, "configs")).Select(file => file + File.ReadAllText(file)));
+
+    /// <summary>
+    /// A first row that may be data is neither shown nor saved: columns are named by position and the person is asked.
+    /// Covers names, places, addresses, numbers, values repeated below, and rows with no header Masque knows.
+    /// </summary>
+    [Theory]
+    [InlineData("Maria,Lopez,Notes,Code")]
+    [InlineData("Lopez,Status,Notes,Code")]
+    [InlineData("\"Lopez, Maria\",Status,Notes,Code")]
+    [InlineData("Name,Springfield,Notes,Code")]
+    [InlineData("Name,12 Oak Street,Notes,Code")]
+    [InlineData("Name,Status,A10017,Code")]
+    [InlineData("Name,Status,Notes,38.5")]
+    [InlineData("Name,Status,Notes,\"$1,500.00\"")]
+    [InlineData("Name,Status,900-12-3456,Code")]
+    [InlineData("Name,Nguyen,Notes,Code")]
+    [InlineData("Zorbex,Quill,Blenk,Frume")]
+    public void Describe_FirstRowMayBeData_AsksWithoutShowingIt(string firstRow)
+    {
+        var reply = _service.Describe(NoHeaderCsv(firstRow: firstRow));
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("Column1");
+        reply.Text.ShouldContain("Column4");
+        reply.Text.ShouldContain("\"firstRow\"");
+        foreach (var text in new[] { reply.Text, SavedConfigs() })
+        {
+            foreach (var value in new[] { "Maria", "Lopez", "Springfield", "Oak", "A10017", "38.5", "1,500", "900-12", "Nguyen", "Zorbex" })
+            {
+                text.ShouldNotContain(value, Case.Insensitive);
+            }
+        }
+    }
+
+    /// <summary>Until the question is answered no rows come back, even if the config is marked reviewed.</summary>
+    [Fact]
+    public void Query_FirstRowUnanswered_ReturnsNoRows()
+    {
+        var path = NoHeaderCsv();
+        _service.Describe(path);
+        ReviewAllConfigs();
+
+        var reply = _service.Query(path, "SELECT Column4 FROM roster_2026_12_18", 10);
+
+        reply.Text.ShouldContain("No rows returned");
+        reply.Text.ShouldNotContain("38.5");
+    }
+
+    /// <summary>
+    /// Answered "Data": the first row is counted and masked like the others, a filter on its token finds it, and next
+    /// week's file (same name but for its digits) needs no new review.
+    /// </summary>
+    [Fact]
+    public void Query_FirstRowIsData_CountsAndMasksIt_ThenAppliesToNextWeek()
+    {
+        _service.Describe(NoHeaderCsv());
+        AnswerFirstRow("Data");
+
+        foreach (var name in new[] { "roster 2026-12-18.csv", "roster 2026-12-25.csv" })
+        {
+            var table = SqlTable(name);
+            var path = NoHeaderCsv(name);
+            LastRow(_service.Query(path, $"SELECT COUNT(*) AS n FROM {table}", 10)).ShouldBe("| 3 |");
+
+            var first = _service.Query(path, $"SELECT Column1 FROM {table} LIMIT 1", 10);
+            first.IsError.ShouldBeFalse(first.Text);
+            first.Text.ShouldNotContain("Maria");
+            var token = LastRow(first).Trim('|', ' ');
+            LastRow(_service.Query(path, $"SELECT COUNT(*) AS n FROM {table} WHERE Column1 = '{token}'", 10)).ShouldBe("| 2 |");
+        }
+
+        _service.Describe(NoHeaderCsv()).Text.ShouldContain("no header row");
+    }
+
+    /// <summary>Without headers two files can look alike, so another folder, name, width or kind of column asks again.</summary>
+    [Theory]
+    [InlineData("other folder")]
+    [InlineData("other name")]
+    [InlineData("extra column")]
+    [InlineData("columns moved")]
+    public void Query_FirstRowIsData_DoesNotApplyToADifferentLayout(string difference)
+    {
+        _service.Describe(NoHeaderCsv());
+        AnswerFirstRow("Data");
+
+        var path = difference switch
+        {
+            "other folder" => NoHeaderCsv(folder: Path.Combine(_data, "second")),
+            "other name" => NoHeaderCsv("payroll 2026-12-18.csv"),
+            _ => NoHeaderCsv("roster 2026-12-25.csv"),
+        };
+        if (difference == "extra column")
+        {
+            File.WriteAllText(path, "Maria,Lopez,900-12-3456,38.5,1\nBo,Nguyen,900-12-3457,40,1\n");
+        }
+        else if (difference == "columns moved")
+        {
+            File.WriteAllText(path, "900-12-3456,Maria,Lopez,38.5\n900-12-3457,Bo,Nguyen,40\n");
+        }
+
+        var reply = _service.Query(path, $"SELECT * FROM {SqlTable(path)}", 10);
+
+        reply.Text.ShouldContain("No rows returned");
+        reply.Text.ShouldContain("\"firstRow\"");
+        reply.Text.ShouldNotContain("Maria");
+    }
+
+    /// <summary>
+    /// Answered "Headers": the names are shown and get the usual review. Files with those headers aren't asked about
+    /// again, but a file whose first row differs is, even with the same name pattern.
+    /// </summary>
+    [Fact]
+    public void Describe_FirstRowIsHeaders_ShowsThem_ForThoseHeadersOnly()
+    {
+        const string odd = "Zorbex,Quill,Blenk,Frume";
+        var path = NoHeaderCsv(firstRow: odd);
+        _service.Describe(path);
+        AnswerFirstRow("Headers");
+
+        var nextWeek = NoHeaderCsv("roster 2026-12-25.csv");
+        _service.Describe(nextWeek).Text.ShouldNotContain("Maria");
+
+        var reply = _service.Describe(path);
+        reply.Text.ShouldContain("Zorbex");
+        reply.Text.ShouldContain("needs review");
+        reply.Text.ShouldNotContain("\"firstRow\"");
+
+        _service.Describe(NoHeaderCsv("elsewhere.csv", odd)).Text.ShouldContain("Zorbex");
+        _service.Describe(nextWeek).Text.ShouldNotContain("Maria");
+    }
+
+    /// <summary>
+    /// Next week's file looks the same but for its date, yet a "Headers" answer says nothing about its first row. Here the
+    /// answer was a mistake, and it must not spread: the new file is asked about, with nothing shown.
+    /// </summary>
+    [Fact]
+    public void Describe_HeadersAnsweredForAnotherFile_AsksAgain()
+    {
+        _service.Describe(NoHeaderCsv());
+        AnswerFirstRow("Headers");
+
+        var reply = _service.Describe(NoHeaderCsv("roster 2026-12-25.csv", "Ana,Smith,900-12-3459,12"));
+
+        reply.Text.ShouldContain("\"firstRow\"");
+        reply.Text.ShouldNotContain("Smith");
+        Directory.GetFiles(Path.Combine(_folder, "configs")).ShouldHaveSingleItem();
+        SavedConfigs().ShouldContain("Unanswered");
+    }
+
+    /// <summary>A "Headers" answer is about the file as it was: once its content changes, Masque asks again.</summary>
+    [Fact]
+    public void Describe_FirstRowIsHeaders_FileChangedSince_AsksAgain()
+    {
+        var path = NoHeaderCsv(firstRow: "Zorbex,Quill,Blenk,Frume");
+        _service.Describe(path);
+        AnswerFirstRow("Headers");
+        NoHeaderCsv();
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+
+        var reply = _service.Describe(path);
+
+        reply.Text.ShouldNotContain("Maria");
+        reply.Text.ShouldContain("\"firstRow\"");
+    }
+
+    /// <summary>Headers a person already reviewed are not asked about, however unusual.</summary>
+    [Fact]
+    public void Describe_HeadersReviewedBefore_AsksNothing()
+    {
+        string[] headers = ["Zorbex", "Quill", "Blenk", "Frume"];
+        new ConfigStore(Path.Combine(_folder, "configs")).Save(new MaskConfig(SchemaFingerprint.Compute(headers), ReviewedByPerson: true,
+            [.. headers.Select(header => new ColumnRule(header, SensitiveDataType.FreeText, "checked"))]));
+
+        _service.Describe(NoHeaderCsv(firstRow: string.Join(',', headers))).Text.ShouldContain("Zorbex  ");
+    }
+
+    /// <summary>A write to a CSV without headers can change its first row, and the saved file still has no header row.</summary>
+    [Fact]
+    public void Execute_NoHeaderCsv_SavesWithoutAHeaderRow()
+    {
+        var path = NoHeaderCsv("roster.csv");
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        service.Describe(path);
+        AnswerFirstRow("Data");
+
+        var reply = service.Execute(path, "UPDATE roster SET Column4 = 41 WHERE Column3 = '900-12-3456'");
+
+        reply.Text.ShouldContain("1 row changed");
+        File.ReadAllText(path).ShouldBe($"Maria,Lopez,900-12-3456,41\n{NextFirstName},Nguyen,900-12-3457,40\nMaria,Garcia,900-12-3458,12.25\n");
+    }
+
+    /// <summary>A column can't be added where there is no header row to name it in.</summary>
+    [Fact]
+    public void Execute_AddColumn_NoHeaderRow_IsRefused()
+    {
+        var path = NoHeaderCsv("roster.csv");
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        service.Describe(path);
+        AnswerFirstRow("Data");
+
+        var reply = service.Execute(path, "ALTER TABLE roster ADD COLUMN PayDate DEFAULT '2026-12-25'");
+
+        reply.IsError.ShouldBeTrue();
+        reply.Text.ShouldContain("no header row");
+        Directory.GetFiles(_data).ShouldHaveSingleItem();
+    }
+
+    /// <summary>A fake copy of a file without headers fakes the first row too.</summary>
+    [Fact]
+    public void FakeCopy_NoHeaderCsv_FakesTheFirstRow()
+    {
+        var path = NoHeaderCsv("roster.csv");
+        _service.Describe(path);
+        AnswerFirstRow("Data");
+
+        var reply = _service.FakeCopy(path);
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("3 rows");
+        var copy = File.ReadAllText(Path.Combine(_data, "roster.fake.csv"));
+        copy.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length.ShouldBe(3);
+
+        // Whole cells are compared, because a fake such as "Mariam" may contain the real name.
+        copy.Split('\n')[0].Split(',').ShouldNotContain("Maria");
+        copy.ShouldNotContain("900-12-3456");
+    }
+
+    /// <summary>
+    /// Each sheet of a workbook gets its own answer: one has headers and one doesn't. Saving a change to the first row
+    /// of the sheet without headers keeps both as they were.
+    /// </summary>
+    [Fact]
+    public void Execute_WorkbookWithOneNoHeaderSheet_ChangesItsFirstRow()
+    {
+        var path = PayrollWorkbook();
+        using (var workbook = new XLWorkbook(path))
+        {
+            var sheet = workbook.AddWorksheet("Raw");
+            sheet.Cell("B2").Value = "Maria";
+            sheet.Cell("C2").Value = 38.5;
+            sheet.Cell("B3").Value = NextFirstName;
+            sheet.Cell("C3").Value = 40;
+            sheet.Cell("D3").Value = "late";
+            workbook.Save();
+        }
+
+        using var service = ServiceWithPolicy(AssistantCanWrite);
+        var described = service.Describe(path);
+        described.Text.ShouldContain("EmployeeName");
+        described.Text.ShouldContain("Column3");
+        described.Text.ShouldNotContain("Maria");
+        ReviewAllConfigs();
+        AnswerFirstRow("Data");
+
+        var reply = service.Execute(path, "UPDATE Raw SET Column2 = 1 WHERE Column1 = 'Maria'", saveAs: "copy.xlsx");
+
+        reply.IsError.ShouldBeFalse(reply.Text);
+        reply.Text.ShouldContain("1 row changed");
+        using var copy = new XLWorkbook(Path.Combine(_data, "copy.xlsx"));
+        copy.Worksheet("Raw").Cell("C2").GetDouble().ShouldBe(1);
+        copy.Worksheet("Raw").Cell("B2").GetString().ShouldBe("Maria");
+        copy.Worksheet("Export").Cell("A1").GetString().ShouldBe("EmployeeName");
+    }
+
+    /// <summary>In a folder, a file without headers is asked about while the others work as usual.</summary>
+    [Fact]
+    public void Describe_FolderWithANoHeaderFile_AsksAboutThatFileOnly()
+    {
+        PeopleCsv();
+        NoHeaderCsv("roster.csv");
+
+        var reply = _service.Describe(_data);
+
+        reply.Text.ShouldContain("PersonId");
+        reply.Text.ShouldContain("Column1");
+        reply.Text.ShouldNotContain("Maria");
         ShouldHoldNoRealValues(reply);
     }
 }
